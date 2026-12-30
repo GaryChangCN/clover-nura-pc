@@ -171,14 +171,16 @@ struct Controls {
     pending: Cell<u64>,
 }
 impl Controls {
-    fn new(kind: &'static str, page: &gtk::Box, s: &Rc<Settings>) -> Rc<Self> {
+    fn new(kind: &'static str, page: &gtk::Box, s: Option<&Rc<Settings>>) -> Rc<Self> {
         let input = kind == "source";
-        let top = settings::heading(if input { "输入" } else { "输出" });
+        let top = settings::section(if input { "输入" } else { "输出" });
         let device = label("正在读取…");
         device.add_css_class("muted");
         device.set_ellipsize(gtk::pango::EllipsizeMode::End);
         top.append(&device);
-        page.append(&top);
+        if s.is_some() {
+            page.append(&top);
+        }
         let line = h(10);
         line.add_css_class("panel");
         line.append(&icon(
@@ -217,7 +219,7 @@ impl Controls {
         c.scale.set_sensitive(false);
         c.mute.set_sensitive(false);
         let weak = Rc::downgrade(&c);
-        let owner = Rc::downgrade(s);
+        let owner = s.map(Rc::downgrade).unwrap_or_default();
         c.scale.connect_value_changed(move |scale| {
             let Some(c) = weak.upgrade() else { return };
             if c.updating.get() {
@@ -235,7 +237,7 @@ impl Controls {
             });
         });
         let weak = Rc::downgrade(&c);
-        let owner = Rc::downgrade(s);
+        let owner = s.map(Rc::downgrade).unwrap_or_default();
         c.mute.connect_clicked(move |_| {
             if let Some(c) = weak.upgrade() {
                 c.mute.set_sensitive(false);
@@ -265,9 +267,13 @@ impl Controls {
             if op == "volume" && revision == c.pending.get() {
                 c.pending.set(0)
             }
-            if let Some(s) = owner.upgrade().filter(|_| c.scale.is_mapped()) {
+            if c.scale.is_mapped() {
                 if !ok {
-                    s.message("音频设置未生效，请检查音频服务")
+                    if let Some(s) = owner.upgrade() {
+                        s.message("音频设置未生效，请检查音频服务")
+                    } else {
+                        launch(&["notify-send", "声音", "音频设置未生效"]);
+                    }
                 }
                 c.refresh().await;
             }
@@ -299,9 +305,14 @@ impl Controls {
     }
 }
 pub fn page(s: &Rc<Settings>, page: &gtk::Box) {
+    page.append(&settings::heading("声音"));
+    page.append(&controls(Some(s)));
+}
+
+pub fn controls(s: Option<&Rc<Settings>>) -> gtk::Box {
     let content = v(12);
     let output = Controls::new("sink", &content, s);
-    let input = Controls::new("source", &content, s);
+    let input = s.map(|s| Controls::new("source", &content, Some(s)));
     let active = Rc::new(RefCell::new(None::<gio::Subprocess>));
     let current = active.clone();
     content.connect_unmap(move |_| {
@@ -312,9 +323,9 @@ pub fn page(s: &Rc<Settings>, page: &gtk::Box) {
     content.connect_map(move |_| {
         active.replace(watch(output.clone(), input.clone()));
     });
-    page.append(&content);
+    content
 }
-fn watch(output: Rc<Controls>, input: Rc<Controls>) -> Option<gio::Subprocess> {
+fn watch(output: Rc<Controls>, input: Option<Rc<Controls>>) -> Option<gio::Subprocess> {
     let listener = owned_pipe();
     listener.setenv("LC_ALL", "C", true);
     let process = listener
@@ -323,7 +334,9 @@ fn watch(output: Rc<Controls>, input: Rc<Controls>) -> Option<gio::Subprocess> {
     let subscription = process.clone();
     spawn(async move {
         output.refresh().await;
-        input.refresh().await;
+        if let Some(input) = &input {
+            input.refresh().await;
+        }
         let Some(child) = subscription else { return };
         let stream = gio::DataInputStream::new(&child.stdout_pipe().unwrap());
         while let Ok(Some(bytes)) = stream.read_line_future(glib::Priority::DEFAULT).await {
@@ -338,7 +351,9 @@ fn watch(output: Rc<Controls>, input: Rc<Controls>) -> Option<gio::Subprocess> {
                 || event.contains(" on server ")
                 || event.contains(" on card ")
             {
-                input.refresh().await;
+                if let Some(input) = &input {
+                    input.refresh().await;
+                }
             }
         }
     });

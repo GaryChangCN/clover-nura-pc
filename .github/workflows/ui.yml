@@ -29,11 +29,11 @@ jobs:
               apk add --no-cache cargo rust gcc musl-dev pkgconf gtk4.0-dev gtk4-layer-shell-dev networkmanager-dev binutils libqmi-dev libqrtr-glib-dev curl-dev
               cargo build --locked --release --bins
               cp Cargo.lock ../dist/
-              for app in clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock; do
+              for app in clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock clover-data; do
                 cp "target/release/$app" ../dist/
                 "../dist/$app" --verify
               done
-              for app in clover-rotate clover-wallpaper clover-lte clover-bt-unblock; do
+              for app in clover-rotate clover-wallpaper clover-lte clover-bt-unblock clover-data; do
                 if readelf -d "../dist/$app" | grep -q "libgtk-"; then exit 1; fi
               done
               cp -L /usr/lib/libgtk4-layer-shell.so.0 ../dist/
@@ -58,7 +58,7 @@ jobs:
               ldd ../dist/alacritty >/dev/null
             '
           git rev-parse HEAD:ui >dist/source.tree
-          cd dist && sha256sum alacritty LICENSE-APACHE LICENSE-MIT clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock libgtk4-layer-shell.so.0 Cargo.lock source.tree > SHA256SUMS
+          cd dist && sha256sum alacritty LICENSE-APACHE LICENSE-MIT clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock clover-data libgtk4-layer-shell.so.0 Cargo.lock source.tree > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: clover-ui-${{ github.run_id }}-${{ github.run_attempt }}

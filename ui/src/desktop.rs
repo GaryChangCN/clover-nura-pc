@@ -1,15 +1,18 @@
 use super::*;
-use settings::{heading, row, Settings};
+use settings::{add_row, group, heading, segments, setting, Settings};
 use shelf::{Position, Preferences, Size};
 
 fn choices<T: Copy + PartialEq + 'static>(
     owner: &Rc<Settings>,
+    symbol: &str,
     title: &str,
     current: T,
     options: [(&str, T); 3],
     assign: fn(&mut Preferences, T),
 ) -> gtk::Box {
-    let line = row(title, "");
+    let line = setting(symbol, title, "");
+    let strip = segments();
+    line.append(&strip);
     let buttons = options.map(|(text, _)| gtk::Button::with_label(text));
     let choices = buttons.each_ref().map(|b| b.downgrade());
     for (i, button) in buttons.iter().enumerate() {
@@ -33,36 +36,51 @@ fn choices<T: Copy + PartialEq + 'static>(
                 }
             }
         });
-        line.append(button);
+        strip.append(button);
     }
     line
 }
 pub fn page(owner: &Rc<Settings>, page: &gtk::Box) {
-    page.append(&heading("Dock"));
+    page.append(&heading("任务栏与壁纸"));
+    page.append(&settings::section("任务栏"));
     let prefs = Preferences::load();
-    page.append(&choices(
-        owner,
-        "位置",
-        prefs.position,
-        [
-            ("左侧", Position::Left),
-            ("底部", Position::Bottom),
-            ("右侧", Position::Right),
-        ],
-        |p, v| p.position = v,
-    ));
-    page.append(&choices(
-        owner,
-        "大小",
-        prefs.size,
-        [
-            ("小", Size::Compact),
-            ("标准", Size::Standard),
-            ("大", Size::Large),
-        ],
-        |p, v| p.size = v,
-    ));
-    let line = row("自动隐藏", "从短条向屏内滑动，或将鼠标停在短条上");
+    let dock = group();
+    page.append(&dock);
+    add_row(
+        &dock,
+        &choices(
+            owner,
+            "view-grid-symbolic",
+            "位置",
+            prefs.position,
+            [
+                ("左侧", Position::Left),
+                ("底部", Position::Bottom),
+                ("右侧", Position::Right),
+            ],
+            |p, v| p.position = v,
+        ),
+    );
+    add_row(
+        &dock,
+        &choices(
+            owner,
+            "zoom-in-symbolic",
+            "大小",
+            prefs.size,
+            [
+                ("小", Size::Compact),
+                ("标准", Size::Standard),
+                ("大", Size::Large),
+            ],
+            |p, v| p.size = v,
+        ),
+    );
+    let line = setting(
+        "view-reveal-symbolic",
+        "自动隐藏",
+        "从短条向屏内滑动，或将鼠标停在短条上",
+    );
     let switch = gtk::Switch::new();
     switch.set_valign(gtk::Align::Center);
     switch.set_active(prefs.hide);
@@ -79,18 +97,19 @@ pub fn page(owner: &Rc<Settings>, page: &gtk::Box) {
         glib::Propagation::Proceed
     });
     line.append(&switch);
-    page.append(&line);
-    page.append(&heading("壁纸"));
+    add_row(&dock, &line);
+    page.append(&settings::section("壁纸"));
     let line = h(18);
     line.add_css_class("panel");
     let picture = gtk::Picture::new();
-    picture.set_size_request(200, 125);
+    picture.set_size_request(156, 132);
     picture.set_can_shrink(true);
     picture.set_content_fit(gtk::ContentFit::Cover);
     picture.add_css_class("wall-preview");
     picture.set_overflow(gtk::Overflow::Hidden);
     line.append(&picture);
     let controls = v(8);
+    controls.set_width_request(188);
     controls.set_valign(gtk::Align::Center);
     controls.set_hexpand(true);
     let daily = tile("weather-clear-symbolic", "Bing 每日壁纸", || {});
@@ -107,7 +126,7 @@ pub fn page(owner: &Rc<Settings>, page: &gtk::Box) {
             selected(&b, local)
         }
         let preview =
-            gdk_pixbuf::Pixbuf::from_file_at_scale(background::active(), 400, 250, true).ok();
+            gdk_pixbuf::Pixbuf::from_file_at_scale(background::active(), 304, 184, true).ok();
         let texture = preview.as_ref().map(gtk::gdk::Texture::for_pixbuf);
         picture.set_paintable(texture.as_ref());
     });

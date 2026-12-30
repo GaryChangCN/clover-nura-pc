@@ -9,8 +9,11 @@ use std::sync::{
 use wayland::{Control, Request};
 
 const PROVIDERS: [&str; 3] = ["xfyun", "azure", "openai"];
-pub fn enabled() -> bool {
-    load()["enabled"] == true
+pub fn floating() -> bool {
+    load()["floating"] != false
+}
+pub fn at_left_edge() -> bool {
+    Position::load().x <= 0.08
 }
 fn load() -> Value {
     serde_json::from_str(&read(config("voice.json")))
@@ -20,11 +23,11 @@ fn load() -> Value {
 }
 // Never serialize credentials, even when reading a pre-release configuration.
 fn metadata(data: &Value) -> Value {
-    let mut out = json!({"enabled":data["enabled"]==true,"provider":data["provider"]});
+    let mut out = json!({"floating": data["floating"] != false, "enabled":data["enabled"]==true,"provider":data["provider"]});
     for id in PROVIDERS {
         if data[id]["record"].is_string() {
             let row = &data[id];
-            out[id] = json!({"record":row["record"],"option":row["option"],"persistent":row["persistent"]==true});
+            out[id] = json!({"record":row["record"],"option":row["option"],"persistent":row["persistent"]==true,"vault":row["vault"]==true});
         }
     }
     out
@@ -39,7 +42,9 @@ async fn keyring(op: &str, id: &str, row: &Value, input: Option<&Value>) -> Repl
     let mut args = vec!["/usr/bin/timeout", "45", "/usr/bin/secret-tool", op];
     if op == "store" {
         args.push("--label=Clover 语音输入");
-        if row["persistent"] != true {
+        if row["persistent"] == true {
+            args.push("--collection=/org/freedesktop/secrets/collection/login");
+        } else {
             args.push("--collection=/org/freedesktop/secrets/collection/session");
         }
     }
@@ -54,14 +59,21 @@ async fn keyring(op: &str, id: &str, row: &Value, input: Option<&Value>) -> Repl
     let flags = gio::SubprocessFlags::STDIN_PIPE
         | gio::SubprocessFlags::STDOUT_PIPE
         | gio::SubprocessFlags::STDERR_PIPE;
-    let proc = gio::Subprocess::newv(
-        &args
-            .into_iter()
-            .map(std::ffi::OsStr::new)
-            .collect::<Vec<_>>(),
-        flags,
-    )
-    .map_err(|_| LOCKED)?;
+    let launcher = gio::SubprocessLauncher::new(flags);
+    if row["vault"] == true {
+        if !vault_dir().join("bus").exists() {
+            return Err("请先解锁语音密钥环");
+        }
+        vault_env(&launcher);
+    }
+    let proc = launcher
+        .spawn(
+            &args
+                .into_iter()
+                .map(std::ffi::OsStr::new)
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|_| LOCKED)?;
     let data = glib::Bytes::from_owned(input.map(|v| v.to_string()).unwrap_or_default());
     let (out, err) = proc
         .communicate_future(Some(&data))
@@ -82,6 +94,9 @@ async fn keyring(op: &str, id: &str, row: &Value, input: Option<&Value>) -> Repl
         return serde_json::from_slice(&out.ok_or(LOCKED)?).map_err(|_| LOCKED);
     }
     Ok(Value::Null)
+}
+pub async fn verify_selected() -> bool {
+    selected(&load()).await.is_ok()
 }
 async fn selected(cfg: &Value) -> Reply<Service> {
     let id = cfg["provider"]
@@ -117,8 +132,12 @@ async fn update(id: &str, credentials: Option<Value>, persistent: bool) -> Reply
     cfg["provider"] = json!(id);
     cfg[id] = creds.clone();
     Service::from_config(&cfg)?;
-    cfg[id] = json!({"option":creds["option"],"record":glib::uuid_string_random().as_str(),"persistent":persistent});
+    cfg[id] = json!({"option":creds["option"],"record":glib::uuid_string_random().as_str(),"persistent":persistent,"vault":persistent});
     keyring("store", id, &cfg[id], Some(&creds)).await?;
+    if keyring("lookup", id, &cfg[id], None).await.as_ref() != Ok(&creds) {
+        let _ = keyring("clear", id, &cfg[id], None).await;
+        return Err("密钥环读回失败，已保留原设置");
+    }
     if !store(&cfg) {
         let _ = keyring("clear", id, &cfg[id], None).await;
         return Err("无法保存语音设置");
@@ -127,6 +146,144 @@ async fn update(id: &str, credentials: Option<Value>, persistent: bool) -> Reply
         return Ok("已保存，旧密钥仍需在系统密钥环中删除");
     }
     Ok("已保存并选用此服务")
+}
+// A separate login collection keeps TinyDM's PAM keyring untouched. The bus
+// belongs to this login only. Never save the user's passphrase for auto-login.
+fn vault_dir() -> std::path::PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    std::env::var_os("DBUS_SESSION_BUS_ADDRESS").hash(&mut hash);
+    glib::user_runtime_dir().join(format!("clover-vault-{:x}", hash.finish()))
+}
+fn vault_env(launcher: &gio::SubprocessLauncher) {
+    let dir = vault_dir();
+    launcher.setenv("XDG_RUNTIME_DIR", &dir, true);
+    launcher.setenv(
+        "XDG_DATA_HOME",
+        glib::user_data_dir().join("clover/voice-keyring"),
+        true,
+    );
+    launcher.setenv(
+        "DBUS_SESSION_BUS_ADDRESS",
+        format!("unix:path={}/bus", dir.display()),
+        true,
+    );
+    launcher.unsetenv("GNOME_KEYRING_CONTROL");
+}
+async fn unlock(password: String) -> Reply<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    if password.is_empty() {
+        return Err("请输入密钥环密码");
+    }
+    let dir = vault_dir();
+    for path in [&dir, &glib::user_data_dir().join("clover/voice-keyring")] {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+            .map_err(|_| LOCKED)?;
+    }
+    let flags = gio::SubprocessFlags::STDIN_PIPE
+        | gio::SubprocessFlags::STDOUT_PIPE
+        | gio::SubprocessFlags::STDERR_SILENCE;
+    let launcher = gio::SubprocessLauncher::new(flags);
+    vault_env(&launcher);
+    let run = |cmd: &[&str], data: String| {
+        let child = launcher.spawn(&cmd.iter().map(std::ffi::OsStr::new).collect::<Vec<_>>());
+        async move {
+            let child = child.map_err(|_| LOCKED)?;
+            let (result, _) = child
+                .communicate_future(Some(&glib::Bytes::from_owned(data.into_bytes())))
+                .await
+                .map_err(|_| LOCKED)?;
+            if !child.is_successful() {
+                return Err(LOCKED);
+            }
+            Ok(result.unwrap_or_else(|| glib::Bytes::from_static(b"")))
+        }
+    };
+    if !dir.join("bus").exists() {
+        run(
+            &[
+                "/usr/bin/dbus-daemon",
+                "--session",
+                "--fork",
+                &format!("--address=unix:path={}/bus", dir.display()),
+            ],
+            String::new(),
+        )
+        .await?;
+    }
+    run(
+        &[
+            "/usr/bin/timeout",
+            "10",
+            "/usr/bin/gnome-keyring-daemon",
+            "--unlock",
+            "--components=secrets",
+        ],
+        password,
+    )
+    .await?;
+    run(
+        &[
+            "/usr/bin/timeout",
+            "10",
+            "/usr/bin/gnome-keyring-daemon",
+            "--start",
+            "--components=secrets",
+        ],
+        String::new(),
+    )
+    .await?;
+    let reply = run(
+        &[
+            "/usr/bin/gdbus",
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.secrets",
+            "--object-path",
+            "/org/freedesktop/secrets/collection/login",
+            "--method",
+            "org.freedesktop.DBus.Properties.Get",
+            "org.freedesktop.Secret.Collection",
+            "Locked",
+        ],
+        String::new(),
+    )
+    .await?;
+    if reply.as_ref() == b"(<false>,)\n" {
+        Ok(())
+    } else {
+        Err("密钥环尚未解锁，请检查密码")
+    }
+}
+fn unlock_dialog(s: Rc<settings::Settings>) {
+    let dialog = settings::dialog(&s.win, "解锁语音密钥环");
+    let help =
+        label("请输入语音密钥环密码。首次使用时将用此密码创建密钥环。自动登录后需手动解锁一次。");
+    help.set_wrap(true);
+    help.set_max_width_chars(26);
+    dialog.content_area().append(&help);
+    let password = gtk::PasswordEntry::new();
+    password.set_placeholder_text(Some("密钥环密码"));
+    dialog.content_area().append(&password);
+    dialog
+        .add_button("解锁或创建", gtk::ResponseType::Ok)
+        .add_css_class("primary");
+    spawn(async move {
+        let ok = dialog.run_future().await == gtk::ResponseType::Ok;
+        dialog.close();
+        if ok {
+            let value = password.text().to_string();
+            password.set_text("");
+            s.lock(true);
+            let result = unlock(value).await;
+            s.lock(false);
+            s.message(result.err().unwrap_or("语音密钥环已解锁"));
+        }
+    });
 }
 fn change(
     s: Rc<settings::Settings>,
@@ -178,31 +335,66 @@ fn save(s: &settings::Settings, data: &Value) -> bool {
         return false;
     }
     launch_ui(&["voice-reload"]);
-    s.make_room_for_voice(data["enabled"] == true);
+    s.make_room_for_voice(data["floating"] != false);
     s.message("已保存");
     true
 }
 pub fn page(s: &Rc<settings::Settings>, root: &gtk::Box) {
-    root.append(&settings::heading("语音输入"));
+    root.append(&settings::heading("键盘与语音"));
     let cfg = load();
-    let row = settings::row("语音悬浮条", "拖动麦克风可移动，编辑按键可离线使用");
-    let toggle = gtk::Switch::builder()
-        .valign(gtk::Align::Center)
-        .active(cfg["enabled"] == true)
-        .build();
-    row.append(&toggle);
-    root.append(&row);
-    let weak = Rc::downgrade(s);
-    toggle.connect_state_set(move |_, on| {
-        let mut cfg = load();
-        cfg["enabled"] = json!(on);
-        if weak.upgrade().is_some_and(|s| save(&s, &cfg)) {
-            glib::Propagation::Proceed
-        } else {
-            glib::Propagation::Stop
-        }
-    });
-    let row = settings::row("识别服务", "点停止或满 30 秒上传，可能计费");
+    let general = settings::group();
+    root.append(&general);
+    let row = settings::setting(
+        "input-keyboard-symbolic",
+        "屏幕键盘",
+        "也可按 Super+K 显示或收起",
+    );
+    let show = button("切换键盘", || launch_ui(&["keyboard"]));
+    show.add_css_class("light");
+    row.append(&show);
+    settings::add_row(&general, &row);
+    for (name, title, desc, symbol, active) in [
+        (
+            "floating",
+            "输入浮标",
+            "点按键盘，拖动浮标可调整位置",
+            "transform-move-symbolic",
+            cfg["floating"] != false,
+        ),
+        (
+            "enabled",
+            "语音输入",
+            "在浮标上显示麦克风",
+            "audio-input-microphone-symbolic",
+            cfg["enabled"] == true,
+        ),
+    ] {
+        let row = settings::setting(symbol, title, desc);
+        let toggle = gtk::Switch::builder()
+            .valign(gtk::Align::Center)
+            .active(active)
+            .build();
+        row.append(&toggle);
+        settings::add_row(&general, &row);
+        let weak = Rc::downgrade(s);
+        toggle.connect_state_set(move |_, on| {
+            let mut cfg = load();
+            cfg[name] = json!(on);
+            if weak.upgrade().is_some_and(|s| save(&s, &cfg)) {
+                glib::Propagation::Proceed
+            } else {
+                glib::Propagation::Stop
+            }
+        });
+    }
+    root.append(&settings::section("语音识别"));
+    let general = settings::group();
+    root.append(&general);
+    let row = settings::setting(
+        "network-server-symbolic",
+        "识别服务",
+        "停止或满 30 秒上传，可能计费",
+    );
     let select = gtk::DropDown::from_strings(&["讯飞听写", "Azure Speech", "OpenAI"]);
     let active = PROVIDERS
         .iter()
@@ -210,8 +402,8 @@ pub fn page(s: &Rc<settings::Settings>, root: &gtk::Box) {
         .unwrap_or(0);
     select.set_selected(active as u32);
     row.append(&select);
-    root.append(&row);
-    let fields = v(5);
+    settings::add_row(&general, &row);
+    let fields = v(10);
     root.append(&fields);
     provider_fields(s, &fields, active);
     let weak = Rc::downgrade(s);
@@ -252,20 +444,46 @@ fn provider_fields(s: &Rc<settings::Settings>, root: &gtk::Box, i: usize) {
             "请输入密钥"
         }));
     }
+    let credentials = settings::group();
+    root.append(&credentials);
+    let inputs = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+    for field in [
+        option.upcast_ref::<gtk::Widget>(),
+        key.upcast_ref(),
+        secret.upcast_ref(),
+    ] {
+        inputs.add_widget(field);
+    }
     let line = settings::row(title, "");
+    option.set_width_chars(22);
     line.append(&option);
-    root.append(&line);
+    settings::add_row(&credentials, &line);
     let line = settings::row("API Key", "");
     line.append(&key);
-    root.append(&line);
+    settings::add_row(&credentials, &line);
     if id == "xfyun" {
         let line = settings::row("API Secret", "");
         line.append(&secret);
-        root.append(&line);
+        settings::add_row(&credentials, &line);
     }
-    let persist = gtk::CheckButton::with_label("长期保存到系统密钥环（默认仅本次登录有效）");
+    let persist = gtk::CheckButton::with_label("长期保存在语音密钥环");
     persist.set_active(saved[id]["persistent"] == true);
-    root.append(&persist);
+    let storage = h(8);
+    persist.set_hexpand(true);
+    storage.append(&persist);
+    let weak = Rc::downgrade(s);
+    let unlock = button("解锁密钥环", move || {
+        if let Some(s) = weak.upgrade() {
+            unlock_dialog(s)
+        }
+    });
+    unlock.add_css_class("light");
+    storage.append(&unlock);
+    root.append(&storage);
+    let hint = label("默认仅本次登录有效。长期保存前请解锁，已有密钥可留空后保存。");
+    hint.add_css_class("muted");
+    hint.set_wrap(true);
+    root.append(&hint);
     let actions = h(8);
     let weak = Rc::downgrade(s);
     let erase = button("清除此服务密钥", move || {
@@ -300,21 +518,27 @@ fn provider_fields(s: &Rc<settings::Settings>, root: &gtk::Box, i: usize) {
 #[derive(Default)]
 pub struct Voice(RefCell<Option<Rc<Strip>>>);
 impl Voice {
-    pub fn refresh(&self, app: &gtk::Application, ctl: Control, left: bool) {
-        if let Some(old) = self.0.take() {
-            old.reset();
-            if enabled() {
-                old.place(left);
-                self.0.replace(Some(old));
-                return;
+    pub fn refresh(
+        &self,
+        app: &gtk::Application,
+        ctl: Control,
+        left: bool,
+        keyboard: &gtk::Button,
+    ) {
+        let cfg = load();
+        let mut current = self.0.borrow_mut();
+        if cfg["floating"] == false {
+            if let Some(old) = current.as_ref() {
+                old.reset();
+                old.win.set_visible(false);
             }
-            old.win.close()
+            return;
         }
-        if enabled() {
-            let strip = Strip::new(app, ctl);
-            strip.place(left);
-            self.0.replace(Some(strip));
-        }
+        let strip = current.get_or_insert_with(|| Strip::new(app, ctl, keyboard));
+        strip.reset();
+        strip.mic.set_visible(cfg["enabled"] == true);
+        strip.place(left);
+        strip.win.set_visible(true);
     }
     pub fn place(&self, left: bool) {
         if let Some(strip) = self.0.borrow().as_ref() {
@@ -398,7 +622,7 @@ impl Strip {
     fn place(&self, left: bool) {
         self.win.set_margin(Edge::Left, if left { 100 } else { 6 })
     }
-    fn new(app: &gtk::Application, ctl: Control) -> Rc<Self> {
+    fn new(app: &gtk::Application, ctl: Control, keyboard: &gtk::Button) -> Rc<Self> {
         let win = layer(app, "clover-voice");
         win.set_resizable(true);
         for edge in [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom] {
@@ -416,9 +640,16 @@ impl Strip {
         mic.add_css_class("primary");
         mic.set_cursor_from_name(Some("grab"));
         rail.append(&mic);
+        rail.append(keyboard);
         let keys = v(4);
+        let edits = gtk::Grid::builder()
+            .row_spacing(4)
+            .column_spacing(4)
+            .column_homogeneous(true)
+            .build();
+        keys.append(&edits);
         keys.set_visible(false);
-        for (glyph, name, code) in [
+        for (i, (glyph, name, code)) in [
             ("↑", "向上", 103),
             ("←", "向左", 105),
             ("→", "向右", 106),
@@ -426,12 +657,24 @@ impl Strip {
             ("⌫", "退格", 14),
             ("Del", "向前删除", 111),
             ("↵", "回车", 28),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let ctl = ctl.clone();
             let b = button(glyph, move || ctl.send(Request::Tap(code, 0)));
             b.set_tooltip_text(Some(name));
             b.update_property(&[gtk::accessible::Property::Label(name)]);
-            keys.append(&b)
+            let (x, y, w) = [
+                (1, 0, 1),
+                (0, 1, 1),
+                (2, 1, 1),
+                (1, 1, 1),
+                (0, 0, 1),
+                (2, 0, 1),
+                (0, 2, 3),
+            ][i];
+            edits.attach(&b, x, y, w, 1);
         }
         rail.append(&keys);
         let fold = gtk::Button::new();
@@ -516,8 +759,6 @@ impl Strip {
             }
         });
         s.install_drag();
-        s.reset();
-        s.win.set_visible(true);
         s
     }
     fn rail_rect(&self) -> gtk::gdk::Rectangle {
@@ -783,4 +1024,52 @@ impl Strip {
             }
         });
     }
+}
+
+#[test]
+#[ignore = "needs a private test HOME and fresh D-Bus login"]
+fn isolated_login() {
+    assert_eq!(
+        std::env::var("CLOVER_TEST_HOME").unwrap(),
+        std::env::var("HOME").unwrap()
+    );
+    assert!(std::env::var("HOME").unwrap().starts_with("/tmp/"));
+    glib::MainContext::default().block_on(async {
+        unlock("clover-isolated-test".into()).await.unwrap();
+        if std::env::var("CLOVER_SEED").as_deref() == Ok("yes") {
+            update(
+                "azure",
+                Some(json!({"option":"sample","key":"temporary","secret":""})),
+                false,
+            )
+            .await
+            .unwrap();
+            update(
+                "xfyun",
+                Some(json!({"option":"sample","key":"sample","secret":"sample"})),
+                false,
+            )
+            .await
+            .unwrap();
+            update(
+                "xfyun",
+                Some(json!({"option":"sample","key":"","secret":""})),
+                true,
+            )
+            .await
+            .unwrap();
+        } else {
+            assert!(keyring("lookup", "azure", &load()["azure"], None)
+                .await
+                .is_err());
+        }
+        let service = selected(&load()).await.unwrap();
+        assert!(
+            service.id == "xfyun"
+                && service.key == "sample"
+                && service.secret == "sample"
+                && service.option == "sample"
+        );
+        service.check_test_signature();
+    });
 }

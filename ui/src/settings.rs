@@ -1,17 +1,139 @@
 use super::*;
+use icons::Art;
 use serde_json::{json, Value};
 use std::path::Path;
 pub struct Settings {
     pub win: gtk::ApplicationWindow,
     nav: Vec<(&'static str, gtk::Button)>,
+    search: gtk::SearchEntry,
+    back: gtk::Button,
+    history: RefCell<Vec<(&'static str, f64)>>,
+    scroll: gtk::ScrolledWindow,
     page: gtk::Box,
     sidebar: gtk::Box,
+    voice_left: Cell<bool>,
+    dock: Cell<shelf::Preferences>,
+    position_watch: Option<gio::FileMonitor>,
     pub note: gtk::Label,
     pub epoch: Cell<u64>,
     pub busy: Cell<bool>,
     pub bt: bluetooth::Blue,
 }
 type Page = Rc<Settings>;
+
+const CATEGORIES: &[(&str, &str, Art, &str)] = &[
+    (
+        "home",
+        "显示与外观",
+        Art::Display,
+        "屏幕 亮度 缩放 方向 横屏 竖屏 旋转 息屏 锁定 调暗 电源 分辨率 display",
+    ),
+    (
+        "audio",
+        "声音",
+        Art::Speaker,
+        "音量 扬声器 耳机 麦克风 静音 输出 输入 audio",
+    ),
+    (
+        "voice",
+        "键盘与语音",
+        Art::Mic,
+        "屏幕键盘 语音输入 听写 讯飞 azure openai 麦克风 悬浮 voice",
+    ),
+    (
+        "desktop",
+        "任务栏与壁纸",
+        Art::Wallpaper,
+        "背景 桌面 位置 大小 隐藏 dock bing",
+    ),
+    ("bluetooth", "蓝牙", Art::Bluetooth, "配对 bluetooth"),
+    ("network", "Wi-Fi", Art::Wifi, "无线 网络 wifi wlan"),
+    (
+        "mobile",
+        "移动数据",
+        Art::Mobile,
+        "流量 蜂窝 网络 sim 4g lte",
+    ),
+    (
+        "system",
+        "应用与语言",
+        Art::Launcher,
+        "默认应用 键盘 鼠标 区域",
+    ),
+];
+
+fn matches_search(title: &str, keywords: &str, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    title.to_lowercase().contains(&query) || keywords.contains(&query)
+}
+
+#[test]
+fn settings_search_matches_topics_and_aliases() {
+    let hits = |q: &str| {
+        CATEGORIES
+            .iter()
+            .filter(|(_, t, _, k)| matches_search(t, k, q))
+            .map(|c| c.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hits("  WiFi "), ["network"]);
+    assert_eq!(hits("麦克风"), ["audio", "voice"]);
+    assert_eq!(hits("缩放"), ["home"]);
+    assert_eq!(hits(""), CATEGORIES.iter().map(|c| c.0).collect::<Vec<_>>());
+    assert!(hits("nosuchtopic").is_empty());
+}
+
+fn category(title: &str, art: Art) -> gtk::Button {
+    let line = h(12);
+    let mark = v(0);
+    mark.set_valign(gtk::Align::Center);
+    mark.add_css_class("nav-mark");
+    line.append(&mark);
+    line.append(&art.widget(22));
+    line.append(&stretch(title));
+    let item = gtk::Button::new();
+    item.set_child(Some(&line));
+    item.set_tooltip_text(Some(title));
+    item.add_css_class("category");
+    item
+}
+
+fn page_insets(width: i32, screen: i32, voice_left: bool, dock: shelf::Preferences) -> (i32, i32) {
+    let gutter = ((width - 1080) / 2).max(0);
+    // A pinned side Dock narrows the work area shared by both surfaces.
+    // A left overlay instead moves the microphone inwards by 94px.
+    let pinned = if dock.position.side() && !dock.hide {
+        88
+    } else {
+        0
+    };
+    let gap = (screen - pinned - width).max(0) / 2;
+    let offset = if dock.position == shelf::Position::Left && dock.hide {
+        94
+    } else {
+        0
+    };
+    let clearance = if voice_left { 68 + offset - gap } else { 0 };
+    (gutter.max(clearance), gutter)
+}
+
+#[test]
+fn settings_only_reserve_space_at_the_screen_edge() {
+    let dock = shelf::Preferences::default();
+    assert_eq!(page_insets(840, 1280, true, dock), (0, 0));
+    assert_eq!(page_insets(800, 800, false, dock), (0, 0));
+    assert_eq!(page_insets(800, 800, true, dock), (68, 0));
+    assert_eq!(page_insets(1280, 1280, true, dock), (100, 100));
+    let side = shelf::Preferences {
+        position: shelf::Position::Left,
+        ..dock
+    };
+    assert_eq!(page_insets(597, 685, true, side), (68, 0));
+    assert_eq!(
+        page_insets(800, 800, true, shelf::Preferences { hide: true, ..side }),
+        (162, 0)
+    );
+}
 pub fn row(title: &str, info: &str) -> gtk::Box {
     let line = h(12);
     line.add_css_class("panel");
@@ -19,12 +141,46 @@ pub fn row(title: &str, info: &str) -> gtk::Box {
     titles.set_valign(gtk::Align::Center);
     titles.append(&stretch(title));
     if !info.is_empty() {
-        let sub = stretch(info);
+        let sub = label(info);
+        sub.set_wrap(true);
+        sub.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         sub.add_css_class("muted");
         titles.append(&sub)
     }
     line.append(&titles);
     line
+}
+pub fn group() -> gtk::Box {
+    let card = v(0);
+    card.add_css_class("settings-group");
+    card
+}
+pub fn add_row(group: &gtk::Box, line: &gtk::Box) {
+    if group.first_child().is_some() {
+        group.append(&gtk::Separator::new(Horizontal));
+    }
+    group.append(line);
+}
+pub fn setting(symbol: &str, title: &str, detail: &str) -> gtk::Box {
+    let line = row(title, detail);
+    let glyph = icon(symbol, 20);
+    glyph.add_css_class("setting-icon");
+    line.prepend(&glyph);
+    line
+}
+pub fn segments() -> gtk::Box {
+    let strip = h(2);
+    strip.set_valign(gtk::Align::Center);
+    strip.set_homogeneous(true);
+    strip.add_css_class("segments");
+    strip
+}
+pub fn section(title: &str) -> gtk::Box {
+    let top = h(10);
+    let t = stretch(title);
+    t.add_css_class("section");
+    top.append(&t);
+    top
 }
 pub fn heading(title: &str) -> gtk::Box {
     let top = h(10);
@@ -71,47 +227,64 @@ impl Settings {
         let win = gtk::ApplicationWindow::builder()
             .application(app)
             .title("设置")
-            .default_width(812)
-            .default_height(552)
+            .default_width(944)
+            .default_height(660)
             .build();
+        win.add_css_class("settings");
         let header = gtk::HeaderBar::new();
         header.set_decoration_layout(Some(":minimize,maximize,close"));
+        header.set_title_widget(Some(&h(0)));
+        let back = gtk::Button::from_icon_name("go-previous-symbolic");
+        back.set_tooltip_text(Some("返回"));
+        header.pack_start(&back);
+        header.pack_start(&label("设置"));
         win.set_titlebar(Some(&header));
-        let outer = h(18);
-        pad(&outer, 14);
-        let side = v(5);
+        let outer = h(24);
+        pad(&outer, 16);
+        outer.set_margin_top(8);
+        let side = v(12);
         side.set_hexpand(false);
-        side.set_width_request(158);
+        side.add_css_class("settings-nav");
         outer.append(&side);
+        let device = h(12);
+        device.set_margin_start(12);
+        device.append(&Art::Settings.widget(42));
+        let info = v(0);
+        let model = label("小米平板 4");
+        model.add_css_class("section");
+        info.append(&model);
+        let os = label("Clover Nura PC");
+        os.add_css_class("muted");
+        info.append(&os);
+        device.append(&info);
+        side.append(&device);
+        let search = gtk::SearchEntry::new();
+        search.set_placeholder_text(Some("查找设置"));
+        search.set_width_chars(8);
+        side.append(&search);
+        let categories = v(2);
+        let nav_scroll = gtk::ScrolledWindow::builder()
+            .child(&categories)
+            .vexpand(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .build();
+        side.append(&nav_scroll);
         let mut nav = Vec::new();
-        for (id, title, symbol) in [
-            ("home", "显示与外观", "video-display-symbolic"),
-            ("audio", "声音", "audio-volume-high-symbolic"),
-            ("voice", "语音输入", "audio-input-microphone-symbolic"),
-            (
-                "desktop",
-                "Dock 与壁纸",
-                "preferences-desktop-wallpaper-symbolic",
-            ),
-            ("bluetooth", "蓝牙", "bluetooth-active-symbolic"),
-            ("network", "Wi-Fi", "network-wireless-symbolic"),
-            ("mobile", "移动数据", "network-cellular-symbolic"),
-            ("system", "应用与语言", "view-grid-symbolic"),
-        ] {
-            let item = tile(symbol, title, || {});
-            side.append(&item);
+        for &(id, title, art, _) in CATEGORIES {
+            let item = category(title, art);
+            categories.append(&item);
             nav.push((id, item));
         }
-        let spacer = v(0);
-        spacer.set_vexpand(true);
-        side.append(&spacer);
-        side.append(&tile("input-keyboard-symbolic", "屏幕键盘", || {
-            launch(&["/usr/local/bin/clover-keyboard"])
-        }));
+        let empty = label("没有匹配的设置");
+        empty.add_css_class("muted");
+        empty.set_visible(false);
+        categories.append(&empty);
+
         let body = v(10);
         body.set_hexpand(true);
         outer.append(&body);
-        let page = v(12);
+        let page = v(10);
+        page.add_css_class("settings-page");
         let scroll = gtk::ScrolledWindow::builder()
             .child(&page)
             .vexpand(true)
@@ -127,11 +300,89 @@ impl Settings {
             win,
             nav,
             page,
+            search,
+            back,
+            history: RefCell::new(Vec::new()),
+            scroll,
             sidebar: side,
+            voice_left: Cell::new(false),
+            dock: Cell::new(shelf::Preferences::load()),
+            position_watch: gio::File::for_path(glib::user_config_dir().join("clover"))
+                .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+                .ok(),
             note,
             epoch: Cell::new(0),
             busy: Cell::new(false),
             bt: Default::default(),
+        });
+        gtk::prelude::GtkWindowExt::set_focus(&s.win, Some(&s.nav[0].1));
+        let weak = Rc::downgrade(&s);
+        s.search.connect_changed(move |entry| {
+            let Some(s) = weak.upgrade() else { return };
+            let mut found = false;
+            for ((_, b), (_, title, _, keywords)) in s.nav.iter().zip(CATEGORIES) {
+                let hit = matches_search(title, keywords, &entry.text());
+                b.set_visible(hit);
+                found |= hit;
+            }
+            empty.set_visible(!found);
+        });
+        s.search.connect_stop_search(|entry| entry.set_text(""));
+        let weak = Rc::downgrade(&s);
+        s.search.connect_activate(move |_| {
+            let Some(s) = weak.upgrade() else { return };
+            if let Some((id, b)) = s.nav.iter().find(|(_, b)| b.is_visible()) {
+                b.grab_focus();
+                s.open(id);
+            }
+        });
+        let weak = Rc::downgrade(&s);
+        s.back.connect_clicked(move |_| {
+            let Some(s) = weak.upgrade() else { return };
+            if s.busy.get() {
+                return;
+            }
+            s.history.borrow_mut().pop();
+            let previous = s.history.borrow_mut().pop();
+            if let Some((id, y)) = previous {
+                s.open(id);
+                let epoch = s.epoch.get();
+                let weak = Rc::downgrade(&s);
+                s.win.add_tick_callback(move |_, _| {
+                    if let Some(s) = weak.upgrade().filter(|s| s.epoch.get() == epoch) {
+                        s.scroll.vadjustment().set_value(y);
+                    }
+                    glib::ControlFlow::Break
+                });
+            }
+        });
+        if let Some(watch) = &s.position_watch {
+            let weak = Rc::downgrade(&s);
+            watch.connect_changed(move |_, file, other, _| {
+                if ![Some(file), other].into_iter().flatten().any(|file| {
+                    matches!(
+                        file.basename().as_deref().and_then(Path::to_str),
+                        Some("dock.json" | "voice-position.json")
+                    )
+                }) {
+                    return;
+                }
+                if let Some(s) = weak.upgrade() {
+                    s.dock.set(shelf::Preferences::load());
+                    s.make_room_for_voice(voice::floating());
+                }
+            });
+        }
+        let weak = Rc::downgrade(&s);
+        s.win.connect_realize(move |win| {
+            if let Some(surface) = win.surface() {
+                let weak = weak.clone();
+                surface.connect_layout(move |_, width, _| {
+                    if let Some(s) = weak.upgrade() {
+                        s.layout(width)
+                    }
+                });
+            }
         });
         for &(id, ref b) in &s.nav {
             let weak = Rc::downgrade(&s);
@@ -157,7 +408,45 @@ impl Settings {
         s
     }
     pub fn make_room_for_voice(&self, enabled: bool) {
-        self.sidebar.set_margin_start(if enabled { 68 } else { 0 });
+        self.voice_left.set(enabled && voice::at_left_edge());
+        self.layout(self.win.width());
+    }
+    fn layout(&self, width: i32) {
+        let Some(surface) = self.win.surface() else {
+            return;
+        };
+        let Some(monitor) =
+            gtk::prelude::WidgetExt::display(&self.win).monitor_at_surface(&surface)
+        else {
+            return;
+        };
+        let (left, right) = page_insets(
+            width,
+            monitor.geometry().width(),
+            self.voice_left.get(),
+            self.dock.get(),
+        );
+        self.sidebar.set_margin_start(left);
+        self.page.set_margin_end(right);
+        let available = width - left - right;
+        let narrow = available < 700;
+        self.sidebar.set_width_request(if narrow {
+            50
+        } else {
+            (available / 4).clamp(184, 236)
+        });
+        if let Some(device) = self.sidebar.first_child() {
+            device.set_visible(!narrow);
+        }
+        self.search.set_visible(!narrow);
+        if narrow && !self.search.text().is_empty() {
+            self.search.set_text("");
+        }
+        for b in self.nav.iter().map(|(_, b)| b.clone()) {
+            if let Some(text) = b.child().and_then(|line| line.last_child()) {
+                text.set_visible(!narrow)
+            }
+        }
     }
     pub fn message(&self, t: &str) {
         self.note.set_text(t);
@@ -166,22 +455,40 @@ impl Settings {
     pub fn lock(&self, on: bool) {
         self.busy.set(on);
         self.page.set_sensitive(!on);
+        self.search.set_sensitive(!on);
+        self.back
+            .set_sensitive(!on && self.history.borrow().len() > 1);
         for (_, b) in &self.nav {
             b.set_sensitive(!on)
         }
     }
     pub fn open(self: &Page, id: &str) {
-        self.make_room_for_voice(voice::enabled());
+        self.make_room_for_voice(voice::floating());
         self.win.unminimize();
         self.win.present();
         if self.busy.get() {
             return;
         }
-        let name = if self.nav.iter().any(|(i, _)| *i == id) {
-            id
-        } else {
-            "home"
-        };
+        let name = self
+            .nav
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map_or("home", |(key, _)| *key);
+        self.search.set_text("");
+        {
+            let mut history = self.history.borrow_mut();
+            if history.last().map(|(key, _)| *key) != Some(name) {
+                if let Some((_, y)) = history.last_mut() {
+                    *y = self.scroll.vadjustment().value();
+                }
+                if history.len() == 32 {
+                    history.remove(0);
+                }
+                history.push((name, 0.));
+                self.scroll.vadjustment().set_value(0.);
+            }
+            self.back.set_sensitive(history.len() > 1);
+        }
         for (key, btn) in &self.nav {
             if *key == name {
                 btn.add_css_class("nav")
@@ -193,7 +500,6 @@ impl Settings {
         self.epoch.set(self.epoch.get() + 1);
         self.message("");
         clear(&self.page);
-        self.page.set_spacing(if name == "voice" { 6 } else { 12 });
         match name {
             "audio" => audio::page(self, &self.page),
             "voice" => voice::page(self, &self.page),
@@ -234,7 +540,7 @@ fn link(symbol: &str, title: &str, cmd: &'static str) -> gtk::Button {
 pub fn brightness() -> gtk::Box {
     let line = h(8);
     line.add_css_class("panel");
-    line.append(&icon("display-brightness-symbolic", 21));
+    line.append(&icon("display-brightness-symbolic", 20));
     let dev = Path::new("/sys/class/backlight/backlight");
     let max = read(dev.join("max_brightness"))
         .parse::<f64>()
@@ -300,15 +606,26 @@ pub(crate) async fn set_brightness(level: u32) -> Result<(), glib::Error> {
     Ok(())
 }
 fn display(s: &Page, page: &gtk::Box) {
-    let top = heading("显示");
+    let top = heading("显示与外观");
     let size = label("");
     size.add_css_class("muted");
     top.append(&size);
-    let rotate = gtk::Button::with_label("已锁定");
-    top.append(&rotate);
     page.append(&top);
-    page.append(&brightness());
-    let line = row("自动息屏", "短按电源键可息屏或点亮");
+    page.append(&section("亮度与电源"));
+    let light = group();
+    page.append(&light);
+    let slider = brightness();
+    slider.set_spacing(12);
+    if let Some(icon) = slider.first_child() {
+        icon.add_css_class("setting-icon");
+    }
+    slider.insert_child_after(&label("亮度"), slider.first_child().as_ref());
+    add_row(&light, &slider);
+    let line = setting(
+        "preferences-system-time-symbolic",
+        "自动息屏",
+        "短按电源键可息屏或点亮",
+    );
     let times = wayland::screen::DELAYS;
     let delay = gtk::DropDown::from_strings(&["30 秒", "1 分钟", "3 分钟", "5 分钟", "永不"]);
     let current = wayland::screen::delay();
@@ -327,12 +644,16 @@ fn display(s: &Page, page: &gtk::Box) {
             s.message("无法保存息屏时间")
         }
     });
+    delay.set_valign(gtk::Align::Center);
+    let blank = button("立即息屏", || launch_ui(&["blank"]));
+    blank.add_css_class("light");
+    line.append(&blank);
     line.append(&delay);
-    line.append(&button("立即息屏", || launch_ui(&["blank"])));
-    page.append(&line);
-    let dim_row = row(
+    add_row(&light, &line);
+    let dim_row = setting(
+        "weather-clear-night-symbolic",
         "空闲时调暗",
-        "电池供电时，在自动息屏前降低亮度，触控或按键后恢复",
+        "使用电池时，息屏前降低亮度",
     );
     let dim = gtk::Switch::new();
     dim.set_valign(gtk::Align::Center);
@@ -361,65 +682,78 @@ fn display(s: &Page, page: &gtk::Box) {
         }
     });
     dim_row.append(&dim);
-    page.append(&dim_row);
-    let mut controls = vec![("transform", "toggle", rotate.clone())];
-    for (title, key, choices) in [
+    add_row(&light, &dim_row);
+    page.append(&section("缩放与布局"));
+    let geometry = group();
+    page.append(&geometry);
+    const SCALES: [&str; 3] = ["1.25", "1.5", "1.75"];
+    const ANGLES: [&str; 4] = ["90", "normal", "270", "180"];
+    let scale = gtk::DropDown::from_strings(&["125%", "150%", "175%"]);
+    let angle = gtk::DropDown::from_strings(&["横屏", "竖屏", "反向横屏", "反向竖屏"]);
+    for (control, symbol, title, detail) in [
         (
-            "方向",
-            "transform",
-            vec![
-                ("横屏", "90"),
-                ("竖屏", "normal"),
-                ("反向横屏", "270"),
-                ("反向竖屏", "180"),
-            ],
+            &scale,
+            "zoom-in-symbolic",
+            "缩放",
+            "更改文本、应用和其他项目的大小",
         ),
         (
-            "缩放",
-            "scale",
-            vec![("125%", "1.25"), ("150%", "1.5"), ("175%", "1.75")],
+            &angle,
+            "object-rotate-right-symbolic",
+            "显示方向",
+            "手动选择方向后将锁定屏幕",
         ),
     ] {
-        let line = row(title, "");
-        for (name, val) in choices {
-            let b = gtk::Button::with_label(name);
-            line.append(&b);
-            controls.push((key, val, b))
-        }
-        page.append(&line);
+        let line = setting(symbol, title, detail);
+        control.set_valign(gtk::Align::Center);
+        control.set_width_request(148);
+        line.append(control);
+        add_row(&geometry, &line);
     }
+    let line = setting("video-display-symbolic", "自动旋转", "");
+    let rotate = gtk::Switch::new();
+    rotate.set_valign(gtk::Align::Center);
+    line.append(&rotate);
+    add_row(&geometry, &line);
     page.append(&link(
         "applications-graphics-symbolic",
         "外观",
         "lxqt-config-appearance",
     ));
-    let refs = controls
-        .iter()
-        .map(|(k, v, b)| (*k, *v, b.downgrade()))
-        .collect::<Vec<_>>();
+    let refs = (scale.downgrade(), angle.downgrade(), rotate.downgrade());
     let epoch = s.epoch.get();
     let weak = Rc::downgrade(s);
+    let busy = Rc::new(Cell::new(false));
+    let applied = Rc::new(Cell::new((
+        gtk::INVALID_LIST_POSITION,
+        gtk::INVALID_LIST_POSITION,
+        false,
+    )));
+    let current = applied.clone();
     let update = Rc::new(move |cmd: Vec<&'static str>| {
         let Some(s) = weak.upgrade() else { return };
-        let controls = refs.clone();
-        let size = size.clone();
-        for (_, _, b) in &controls {
-            if let Some(btn) = b.upgrade() {
-                btn.set_sensitive(false)
-            }
+        if busy.replace(true) {
+            return;
         }
+        let (Some(scale), Some(angle), Some(rotate)) =
+            (refs.0.upgrade(), refs.1.upgrade(), refs.2.upgrade())
+        else {
+            return;
+        };
+        let busy = busy.clone();
+        let current = current.clone();
+        let size = size.clone();
+        scale.set_sensitive(false);
+        angle.set_sensitive(false);
+        rotate.set_sensitive(false);
         spawn(async move {
-            let state = gio::spawn_blocking(move || -> Option<Value> {
-                if !cmd.is_empty()
-                    && !std::process::Command::new("timeout")
+            let state = gio::spawn_blocking(move || -> Option<(Value, bool)> {
+                let success = cmd.is_empty()
+                    || std::process::Command::new("timeout")
                         .arg("6")
                         .args(cmd)
                         .status()
-                        .ok()?
-                        .success()
-                {
-                    return None;
-                }
+                        .is_ok_and(|status| status.success());
                 let data = std::process::Command::new("wlr-randr")
                     .arg("--json")
                     .output()
@@ -428,7 +762,7 @@ fn display(s: &Page, page: &gtk::Box) {
                 json.as_array()?
                     .iter()
                     .find(|o| o["name"] == "DSI-1")
-                    .cloned()
+                    .map(|o| (o.clone(), success))
             })
             .await
             .ok()
@@ -436,12 +770,14 @@ fn display(s: &Page, page: &gtk::Box) {
             if epoch != s.epoch.get() {
                 return;
             }
-            s.message(if state.is_some() {
-                ""
-            } else {
+            let (info, success) = state.unwrap_or_default();
+            s.message(if info.is_null() {
                 "无法读取显示设置，请重试"
+            } else if !success {
+                "更改未生效，请重试"
+            } else {
+                ""
             });
-            let info = state.unwrap_or(Value::Null);
             let transform = info["transform"].as_str().unwrap_or("");
             if let Some(m) = info["modes"]
                 .as_array()
@@ -453,35 +789,54 @@ fn display(s: &Page, page: &gtk::Box) {
                 }
                 size.set_label(&format!("{w} × {h}"));
             }
-            for (key, val, b) in controls {
-                if let Some(b) = b.upgrade() {
-                    b.set_sensitive(true);
-                    selected(
-                        &b,
-                        if val == "toggle" {
-                            let auto = read(config("orientation")) == "auto";
-                            b.set_label(if auto { "自动旋转" } else { "已锁定" });
-                            auto
-                        } else if key == "scale" {
-                            info["scale"].as_f64() == val.parse::<f64>().ok()
-                        } else {
-                            val == transform
-                        },
-                    )
-                }
-            }
+            let index = |i: Option<usize>| i.map_or(gtk::INVALID_LIST_POSITION, |n| n as u32);
+            let scale_index = index(
+                SCALES
+                    .iter()
+                    .position(|v| info["scale"].as_f64() == v.parse::<f64>().ok()),
+            );
+            let angle_index = index(ANGLES.iter().position(|v| *v == transform));
+            let auto = read(config("orientation")) == "auto";
+            current.set((scale_index, angle_index, auto));
+            scale.set_selected(scale_index);
+            angle.set_selected(angle_index);
+            rotate.set_active(auto);
+            scale.set_sensitive(true);
+            angle.set_sensitive(true);
+            rotate.set_sensitive(true);
+            busy.set(false);
         })
     });
-    for (key, val, b) in controls {
-        let change = update.clone();
-        b.connect_clicked(move |_| {
-            change(if key == "scale" {
-                vec!["wlr-randr", "--output", "DSI-1", "--scale", val]
-            } else {
-                vec!["/usr/local/bin/clover-rotate", val]
-            });
-        });
-    }
+    let change = update.clone();
+    let current = applied.clone();
+    scale.connect_selected_notify(move |choice| {
+        if choice.selected() == current.get().0 {
+            return;
+        }
+        if let Some(&val) = SCALES.get(choice.selected() as usize) {
+            change(vec!["wlr-randr", "--output", "DSI-1", "--scale", val]);
+        }
+    });
+    let change = update.clone();
+    let current = applied.clone();
+    angle.connect_selected_notify(move |choice| {
+        if choice.selected() == current.get().1 {
+            return;
+        }
+        if let Some(&val) = ANGLES.get(choice.selected() as usize) {
+            change(vec!["/usr/local/bin/clover-rotate", val]);
+        }
+    });
+    let change = update.clone();
+    rotate.connect_active_notify(move |switch| {
+        if switch.is_active() == applied.get().2 {
+            return;
+        }
+        change(vec![
+            "/usr/local/bin/clover-rotate",
+            if switch.is_active() { "auto" } else { "lock" },
+        ]);
+    });
     update(vec![]);
     let weak = Rc::downgrade(s);
     let id = s.win.connect_is_active_notify(move |w| {
@@ -510,15 +865,18 @@ fn mobile(s: &Page, page: &gtk::Box) {
     page.append(&top);
     let usage = label("");
     let net = label("");
+    let overview = group();
+    page.append(&overview);
     for (title, value) in [("当前上网方式", &net), ("本次连接", &usage)] {
         let line = row(title, "");
-        line.set_height_request(58);
         line.append(value);
-        page.append(&line)
+        add_row(&overview, &line)
     }
     let prefs: Value = serde_json::from_str(&read(config("mobile.json"))).unwrap_or_default();
     let metered = gtk::Switch::new();
     let prefer = gtk::Switch::new();
+    let policy = group();
+    page.append(&policy);
     for (name, t, desc, def, item) in [
         ("metered", "按流量计费", "提醒应用节省流量", true, &metered),
         (
@@ -533,7 +891,7 @@ fn mobile(s: &Page, page: &gtk::Box) {
         item.set_valign(gtk::Align::Center);
         let line = row(t, desc);
         line.append(item);
-        page.append(&line);
+        add_row(&policy, &line);
     }
     for item in [&metered, &prefer] {
         let (a, b) = (metered.downgrade(), prefer.downgrade());

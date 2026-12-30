@@ -86,7 +86,6 @@ fn layout(symbols: bool) -> Vec<Vec<(String, i32)>> {
 pub struct Keyboard {
     win: gtk::ApplicationWindow,
     grid: gtk::Grid,
-    corner: gtk::ApplicationWindow,
     ime: gtk::Label,
     ctl: Control,
     indicator: gtk::Button,
@@ -131,23 +130,7 @@ impl Keyboard {
             });
         }
         win.set_child(Some(&grid));
-        // This is a separate gesture surface, never an extension of the Dock.
-        let corner = layer(app, "clover-keyboard-edge");
-        corner.set_layer(Layer::Overlay);
-        corner.set_exclusive_zone(-1);
-        corner.set_anchor(Edge::Right, true);
-        let handle = h(0);
-        handle.set_size_request(56, 18);
-        handle.add_css_class("reveal-strip");
-        let hint = icon("input-keyboard-symbolic", 16);
-        hint.set_can_target(false);
-        hint.set_hexpand(true);
-        hint.set_halign(gtk::Align::Center);
-        hint.add_css_class("keyboard-hint");
-        handle.append(&hint);
-        corner.set_child(Some(&handle));
-        let s = Rc::new(Self {
-            corner,
+        Rc::new(Self {
             ime: ime.clone(),
             win,
             grid,
@@ -158,27 +141,12 @@ impl Keyboard {
             symbols: Cell::new(false),
             generation: Cell::new(0),
             keys: Default::default(),
-        });
-        let drag = gtk::GestureDrag::new();
-        let weak = Rc::downgrade(&s);
-        drag.connect_drag_end(move |_, x, y| {
-            if shelf::Position::Bottom.inward(x, y) {
-                if let Some(k) = weak.upgrade() {
-                    if !k.win.is_visible() {
-                        k.toggle()
-                    }
-                }
-            }
-        });
-        handle.add_controller(drag);
-        s.corner.set_visible(true);
-        s
+        })
     }
     pub fn toggle(self: &Rc<Self>) {
         self.stop();
         if self.win.is_visible() {
             self.win.set_visible(false);
-            self.corner.set_visible(true);
             self.ctl.send(Request::Hide);
             self.mods.set(0);
             self.caps.set(false);
@@ -194,7 +162,6 @@ impl Keyboard {
             });
             return;
         }
-        self.corner.set_visible(false);
         dock::mode(&self.ime);
         selected(&self.indicator, true);
         if self.symbols.replace(false) || self.keys.borrow().is_empty() {

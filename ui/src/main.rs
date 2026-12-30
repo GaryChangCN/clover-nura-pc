@@ -17,6 +17,7 @@ mod desktop;
 mod dock;
 mod icons;
 mod keyboard;
+mod mouse;
 mod network;
 mod power;
 mod settings;
@@ -35,6 +36,14 @@ fn main() {
             env!("CARGO_PKG_VERSION"),
             gtk::minor_version()
         );
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("verify-voice") {
+        if !glib::MainContext::default().block_on(voice::verify_selected()) {
+            eprintln!("语音配置不可用，请检查密钥或解锁语音密钥环");
+            std::process::exit(1);
+        }
+        println!("语音密钥环读回与配置检查通过，未联网");
         return;
     }
     std::env::set_var("GDK_BACKEND", "wayland");

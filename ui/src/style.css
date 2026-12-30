@@ -15,15 +15,78 @@ button.danger {color:#bc342c;}
 .heading {font-size:21px; font-weight:650;}
 .muted {font-size:13px;color:#47617d;}
 .panel {background:white; border-radius:12px; padding:8px;}
-.nav {background:#dbeafe;color:#124e99;box-shadow:inset 3px 0 #1763c6;}
+window.settings {
+ background:linear-gradient(115deg,#e4eefb 0%,#f1f5fa 43%,#f3f3fb 100%);
+ color:#202a36; border-radius:9px;
+}
+window.settings.maximized {border-radius:0;}
+.settings headerbar {background:transparent; color:#202a36; min-height:42px; padding:0; font-size:14px;}
+.settings headerbar button {padding:0; margin:0; min-height:40px; min-width:46px; border-radius:5px;}
+.settings headerbar windowcontrols button {border-radius:0;}
+.settings headerbar windowcontrols button image {padding:0; background:none; box-shadow:none; -gtk-icon-size:14px;}
+.settings headerbar button:hover {background:alpha(#26374b,.07);}
+.settings headerbar button.close:hover {background:#c42b1c;color:white;}
+.settings .settings-nav button {color:#202a36; border-radius:6px;}
+.settings .settings-nav button.category {padding:0 8px 0 0;}
+.settings .settings-nav button:hover {background:alpha(#3573aa,.08);}
+.settings .settings-nav button.nav {background:alpha(#367abe,.12); color:#123e69; font-weight:500;}
+.settings .settings-nav button:active {background:alpha(#367abe,.17);}
+.settings .nav-mark {min-width:3px; min-height:20px; border-radius:2px;}
+.settings .nav .nav-mark {background:#1763c6;}
+.settings .settings-nav separator {background:alpha(#44556b,.13);}
+.settings searchentry, .settings .settings-page entry, .settings .settings-page passwordentry {
+ background:alpha(white,.82); color:#202a36; border-radius:6px; border:1px solid #d4dce7;
+ border-bottom-color:#8493a3; box-shadow:none; padding:0 10px; min-height:36px;
+}
+.settings searchentry:focus-within, .settings .settings-page entry:focus-within,
+.settings .settings-page passwordentry:focus-within {
+ background:white; outline:none; border-bottom-color:#1763c6; box-shadow:inset 0 -1px #1763c6;
+}
+.settings .heading {font-size:26px; font-weight:650; margin-bottom:4px;}
+.settings .section {font-size:15px; font-weight:600;}
+.settings .muted {color:#546173;}
+.settings .settings-page {padding:0 8px 6px 0;}
+.settings .settings-page .panel, .settings .settings-page .settings-group {
+ background:alpha(white,.84); border-radius:8px; border:1px solid alpha(#35435b,.12);
+}
+.settings .settings-page .panel {padding:8px 16px; min-height:44px;}
+.settings .settings-page .settings-group {margin-bottom:2px;}
+.settings .settings-group > .panel {background:none; border:none;}
+.settings .settings-group > separator {background:alpha(#46566b,.115); min-height:1px;}
+.settings .setting-icon {color:#334358;}
+.settings .settings-page button {border-radius:6px;}
+.settings .settings-page dropdown > button, .settings .settings-page button.light {
+ color:#202a36; background:white; border:1px solid #dce1e8; border-bottom-color:#bfc7d2;
+ min-height:36px; padding:0 12px; font-size:14px;
+}
+.settings .settings-page dropdown > button:hover, .settings .settings-page button.light:hover {background:#f2f7fd;}
+.settings .settings-page dropdown > button:active, .settings .settings-page button.light:active {background:#e6effa;}
+.settings .settings-page switch {background:transparent; border:1px solid #606974;
+ min-height:20px; min-width:40px; border-radius:12px; padding:0; box-shadow:none;}
+.settings .settings-page switch image {opacity:0;}
+.settings .settings-page switch slider {min-width:12px; min-height:12px; margin:3px;
+ background:#59616a; border:0; border-radius:12px; box-shadow:none;}
+.settings .settings-page switch:checked {background:#1763c6; border-color:#1763c6;}
+.settings .settings-page switch:checked slider {background:white;}
+.settings .settings-page switch:disabled {opacity:.5;}
+.settings .settings-page scale {padding:4px 12px;}
+.settings .settings-page scale trough {min-height:4px; border:none; background:#939ba5; border-radius:3px;}
+.settings .settings-page scale highlight {min-width:2px; min-height:2px; margin:0; background:#1763c6; border:none; border-radius:3px;}
+.settings .settings-page scale slider {background:#1763c6; border:4px solid white; min-width:12px;
+ min-height:12px; margin:-8px; border-radius:12px; box-shadow:0 1px 3px alpha(#18202b,.32);}
+.settings .segments {padding:3px; border-radius:8px; background:#eff3f9;}
+.settings .segments button {padding:0 8px; min-width:54px; min-height:40px;}
+.settings .segments button:not(.selected):hover {background:#dce9fb;}
+.settings .settings-page button.panel:hover {background:#e1edff;}
 .shelf, popover > contents {background:#f6f9ff; border:1px solid #d7e3f2;
  border-radius:16px; padding:5px; box-shadow:0 2px 4px alpha(#132a43,.14);color:#1a304c;}
 .shelf button {min-height:48px;min-width:36px;padding:0 5px;border-radius:11px;}
+.voice > button {padding:0 4px;}
 .voice button {font-size:18px; min-width:40px; min-height:44px;}
 .voice-result {border:1px solid #d7e3f2; box-shadow:0 2px 4px alpha(#132a43,.14);}
 .voice button.recording {background:#ba302b;color:white;}
 .shelf .active {background:#e0edff;}
-.shelf .mark {min-height:4px;border-radius:3px; background:#7290ac;}
+.shelf .mark {min-height:3px;border-radius:3px; background:#7290ac;}
 .shelf .active .mark {background:#1763c6;}
 .shelf .clock {font-weight:600; font-feature-settings:"tnum"; min-width:58px;}
 .shelf separator {background:#ccd9e8; min-width:1px; margin:9px 4px;}
@@ -38,7 +101,7 @@ popover.launcher > contents {
 popover .app-menu button {min-width:44px; min-height:44px; padding:0; border-radius:10px;}
 popover .app-menu button.app-tile {
  background:transparent; padding:4px 6px;
- color:#1a304c; font-size:18px; font-weight:500;
+ color:#202a36; font-size:16px; font-weight:500;
 }
 popover .app-menu button:hover {background:#e0edff;}
 popover .app-menu button:active {background:#c5ddfb;}
@@ -75,5 +138,44 @@ popover .month button {padding:0;min-width:44px;min-height:40px;}
 .side-dock .shelf .stacked {font-size:13px;}
 .side-dock .shelf button {padding:0 4px;}
 .shelf button.collapse {color:#486383;}
+.shelf.dock-bar {padding:4px 8px; background:linear-gradient(to right,#e4eefb,#f3f6fb,#e9effa);
+ border-radius:0; border:0; border-top:1px solid alpha(white,.95); box-shadow:none;}
+.shelf.dock-bar.compact {padding:3px 6px;}
+.shelf.dock-bar.large {padding:5px 8px;}
+.dock-bar button {padding:0 4px; border-radius:6px; color:#202a36;}
+.dock-bar button:hover {background:alpha(white,.72);}
+.dock-bar button:active {background:alpha(#c2d4ea,.8);}
+.dock-bar button.active {background:alpha(white,.86); box-shadow:0 1px 2px alpha(#253d58,.13);}
+.dock-bar .mark {background:#758297;}
+.dock-bar .active .mark {background:#1763c6;}
+.dock-bar .clock {font-size:13px; font-weight:400; min-width:80px;}
+.side-dock .dock-bar .clock {min-width:44px;}
+.dock-bar .percentage {font-size:13px; font-feature-settings:"tnum"; font-weight:400;}
+.dock-bar button.quick-status {padding:0 8px;}
+.side-dock .dock-bar button.quick-status {padding:0 4px;}
+.dock-bar .ime {font-size:15px; color:#202a36; font-weight:500;}
 .keyboard .ime {font-size:16px;color:#1763c6;font-weight:650;}
-.keyboard-hint {color:#f6f9ff;background:alpha(#1a304c,.52);border-radius:5px;padding:0 7px;}
+
+popover .menu-footer {background:#eaf0f9; padding:5px 16px; border-radius:0 0 12px 12px; border-top:1px solid #dae2ee;}
+popover .app-menu button.all-apps {background:white; border-radius:6px; border:1px solid #d7e0ec; padding:0 16px; font-size:14px;}
+popover .app-menu button.all-apps:hover {background:#e0edff;}
+popover .quick-panel scale {padding:4px 12px;}
+popover .quick-panel scale trough {min-height:4px; background:#939ba5; border:none;}
+popover .quick-panel scale slider {background:#1763c6; border:4px solid white; min-width:12px; min-height:12px; margin:-8px; border-radius:12px; box-shadow:0 1px 3px alpha(#18202b,.32);}
+popover .quick-panel {color:#202a36; font-size:14px;}
+popover .quick-panel .panel {background:transparent; padding:0 16px;}
+popover .quick-panel grid button {padding:0; font-size:14px;}
+popover .quick-panel button .quick-tile {min-height:48px; border-radius:7px; padding:0 8px;
+ background:white; border:1px solid #d7dfe9; box-shadow:0 1px 1px alpha(#1a304c,.05);}
+popover .quick-panel button:hover .quick-tile {background:#e4effd;}
+popover .quick-panel button .quick-tile.on {background:#1763c6; color:white; border-color:#1763c6;}
+popover .quick-panel button:hover .quick-tile.on {background:#1153ac;}
+
+popover .app-menu .app-search {min-height:40px; background:white; border-radius:22px; border:1px solid #cfdaeb; padding:0 16px; outline:none;}
+popover .app-menu .app-search:focus-within {border-color:#a8bedb; box-shadow:0 1px 2px alpha(#253d58,.08);}
+popover .app-menu .heading, popover .app-menu .section {font-size:16px; font-weight:600; color:#202a36;}
+popover .app-menu .recent {padding:10px 24px;}
+popover .app-menu .recent button {padding:0 10px;}
+
+.dock-bar button.mouse-mode:checked {background:#1763c6; color:white;}
+.dock-bar button.mouse-mode:checked:hover {background:#1153ac;}

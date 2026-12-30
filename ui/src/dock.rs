@@ -77,6 +77,15 @@ fn popup(anchor: &gtk::Button, content: &impl IsA<gtk::Widget>) {
     let mut offset = (x, y);
     if content.as_ref().has_css_class("app-menu") {
         pop.add_css_class("launcher");
+        if let Some(win) = anchor.root().and_downcast::<gtk::ApplicationWindow>() {
+            win.set_keyboard_mode(KeyboardMode::Exclusive);
+            let weak = win.downgrade();
+            pop.connect_closed(move |_| {
+                if let Some(win) = weak.upgrade() {
+                    win.set_keyboard_mode(KeyboardMode::None);
+                }
+            });
+        }
         // Center the wide launcher on the dock, keeping the other popups
         // attached to their individual buttons.
         if let Some(win) = anchor.root().and_downcast::<gtk::Window>() {
@@ -154,25 +163,39 @@ fn battery() -> (String, bool) {
 }
 fn status(b: &gtk::Button) {
     let (pct, charging) = battery();
-    let state = if b.has_css_class("stacked") {
-        v(1)
-    } else {
-        h(8)
-    };
+    let side = b.has_css_class("stacked");
+    let network = route();
+    let state = if side { v(0) } else { h(6) };
     state.set_halign(gtk::Align::Center);
-    state.set_margin_start(6);
-    state.set_margin_end(6);
-    state.append(&label(route()));
+    state.set_valign(gtk::Align::Center);
+    let symbol = match network {
+        "Wi-Fi" => "network-wireless-symbolic",
+        "4G" => "network-cellular-symbolic",
+        "有线" => "network-wired-symbolic",
+        _ => "network-offline-symbolic",
+    };
+    state.append(&icon(symbol, 19));
+    b.set_tooltip_text(Some(&format!("快捷设置 · {network}")));
     if let Ok(level) = pct.parse::<u8>() {
-        let power = icons::Art::Power(level, charging || level == 100).widget(25);
+        let power = icons::Art::Power(level, charging || level == 100).widget(24);
         power.set_halign(gtk::Align::Center);
         power.set_valign(gtk::Align::Center);
         state.append(&power);
-        b.set_tooltip_text(Some(&format!("快捷设置 · {level}%")));
+        if !side && !b.has_css_class("narrow") {
+            let pct = label(&format!("{level}%"));
+            pct.add_css_class("percentage");
+            pct.set_width_chars(4);
+            pct.set_xalign(0.5);
+            state.append(&pct);
+        }
+        b.set_tooltip_text(Some(&format!("快捷设置 · {network} · {level}%")));
     }
     b.set_child(Some(&state));
 }
 pub struct Dock {
+    mouse: gtk::ToggleButton,
+    touchpad: RefCell<Option<std::os::unix::net::UnixStream>>,
+    generation: Cell<u64>,
     clock: gtk::Label,
     tick: RefCell<Option<glib::SourceId>>,
     sleep_watch: RefCell<Option<gio::SignalSubscription>>,
@@ -182,7 +205,11 @@ pub struct Dock {
     keys: Rc<keyboard::Keyboard>,
     voice: voice::Voice,
     tasks: Rc<RefCell<Vec<Task>>>,
+    recent: RefCell<Vec<String>>,
     shelf: gtk::Box,
+    layout: gtk::CenterBox,
+    launchers: gtk::Box,
+    tray: gtk::Box,
     buttons: [gtk::Button; 4],
     width: Cell<i32>,
     height: Cell<i32>,
@@ -195,13 +222,23 @@ impl Dock {
             id.remove();
         }
         if !visible {
+            self.mouse.set_active(false);
             return;
         }
         status(&self.buttons[2]);
         let Ok(now) = glib::DateTime::now_local() else {
             return;
         };
-        self.clock.set_label(&now.format("%H:%M").unwrap());
+        self.clock.set_label(
+            &now.format(
+                if self.behavior.position().side() || self.width.get() < 900 {
+                    "%H:%M"
+                } else {
+                    "%H:%M\n%Y/%m/%d"
+                },
+            )
+            .unwrap(),
+        );
         self.clock
             .set_tooltip_text(Some(&now.format("%Y年%m月%d日").unwrap()));
         let ms = (60 - now.second() as u64) * 1000 - now.microsecond() as u64 / 1000 + 30;
@@ -251,21 +288,26 @@ impl Dock {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
         let (ctl, events) = wayland::start();
         let win = layer(app, "clover-dock");
-        let shelf = h(2);
+        let shelf = h(4);
         shelf.add_css_class("shelf");
-        pad(&shelf, 7);
+        shelf.add_css_class("dock-bar");
+        let layout = gtk::CenterBox::new();
+        layout.set_hexpand(true);
+        let launchers = h(4);
+        let tray = h(2);
+        layout.set_center_widget(Some(&launchers));
+        layout.set_end_widget(Some(&tray));
+        shelf.append(&layout);
         let start = gtk::Button::new();
         start.set_child(Some(&icons::Art::Launcher.widget(31)));
-        start.set_tooltip_text(Some("全部应用"));
-        shelf.append(&start);
-        shelf.append(&gtk::Separator::new(Vertical));
-        let group = h(3);
-        shelf.append(&group);
-        shelf.append(&gtk::Separator::new(Vertical));
+        start.set_tooltip_text(Some("开始 · 全部应用"));
+        launchers.append(&start);
+        let group = h(4);
+        launchers.append(&group);
         let kb = gtk::Button::new();
         kb.set_child(Some(&icon("input-keyboard-symbolic", 23)));
-        kb.set_tooltip_text(Some("屏幕键盘 · Super+K"));
-        shelf.append(&kb);
+        kb.set_tooltip_text(Some("点按切换屏幕键盘 · 拖动移动 · Super+K"));
+        kb.set_cursor_from_name(Some("grab"));
         let m = gtk::Label::new(Some("中/英"));
         let keys = keyboard::Keyboard::new(app, ctl.clone(), &kb, &m);
         let weak = Rc::downgrade(&keys);
@@ -274,30 +316,42 @@ impl Dock {
                 k.toggle()
             }
         });
+        let mouse = gtk::ToggleButton::new();
+        mouse.set_child(Some(&icon("input-mouse-symbolic", 22)));
+        mouse.set_tooltip_text(Some("虚拟鼠标 · 三指轻点退出"));
+        mouse.add_css_class("mouse-mode");
+        mouse.set_width_request(48);
+        tray.append(&mouse);
         let ime = gtk::Button::new();
         m.add_css_class("ime");
         ime.set_child(Some(&m));
         ime.set_tooltip_text(Some("切换输入法 · Ctrl+Space"));
-        shelf.append(&ime);
+        tray.append(&ime);
         mode(&m);
         let text = m.clone();
         ime.connect_clicked(move |_| toggle_ime(&text));
         if let Some(bus) = app.dbus_connection() {
             tray::register(&bus, move || mode(&m));
         }
+
         let quick = gtk::Button::new();
+        quick.add_css_class("quick-status");
         quick.set_tooltip_text(Some("快捷设置"));
         quick.connect_clicked(quick_panel);
-        shelf.append(&quick);
+        tray.append(&quick);
         let date = gtk::Button::new();
         let text = gtk::Label::new(None);
         text.add_css_class("clock");
+        text.set_justify(gtk::Justification::Right);
         date.set_child(Some(&text));
         date.connect_clicked(calendar);
-        shelf.append(&date);
+        tray.append(&date);
         win.set_child(Some(&shelf));
-        let behavior = shelf::Shelf::new(app, &win, &shelf);
+        let behavior = shelf::Shelf::new(app, &win, &shelf, &tray);
         let dock = Rc::new(Self {
+            mouse,
+            touchpad: Default::default(),
+            generation: Cell::new(0),
             clock: text,
             tick: Default::default(),
             sleep_watch: Default::default(),
@@ -307,10 +361,53 @@ impl Dock {
             keys,
             voice: Default::default(),
             tasks: Default::default(),
+            recent: Default::default(),
             shelf: group,
+            layout,
+            launchers,
+            tray,
             buttons: [start, kb, quick, date],
             width: Cell::new(800),
             height: Cell::new(800),
+        });
+        let weak = Rc::downgrade(&dock);
+        dock.mouse.connect_toggled(move |b| {
+            let Some(d) = weak.upgrade() else { return };
+            let epoch = d.generation.get().wrapping_add(1);
+            d.generation.set(epoch);
+            d.touchpad.borrow_mut().take();
+            d.behavior.keep_visible(b.is_active());
+            b.set_tooltip_text(Some(if b.is_active() {
+                "退出虚拟鼠标 · 也可三指轻点"
+            } else {
+                "虚拟鼠标 · 三指轻点退出"
+            }));
+            if !b.is_active() {
+                return;
+            }
+            let weak = Rc::downgrade(&d);
+            let result = mouse::start(
+                d.width.get(),
+                d.height.get(),
+                d.behavior.position() == shelf::Position::Left,
+                move |ok| {
+                    if let Some(d) = weak.upgrade().filter(|d| d.generation.get() == epoch) {
+                        d.mouse.set_active(false);
+                        if !ok {
+                            launch(&[
+                                "notify-send",
+                                "无法启用虚拟鼠标",
+                                "请检查 Wayland 虚拟指针支持",
+                            ]);
+                        }
+                    }
+                },
+            );
+            if let Ok(stop) = result {
+                d.touchpad.replace(Some(stop));
+            } else {
+                b.set_active(false);
+            }
         });
         let weak = Rc::downgrade(&dock);
         dock.buttons[0].connect_clicked(move |b| {
@@ -320,6 +417,7 @@ impl Dock {
                     d.width.get(),
                     d.height.get(),
                     d.behavior.position().side(),
+                    &d.recent.borrow(),
                 );
             }
         });
@@ -386,6 +484,15 @@ impl Dock {
                     camera::pause_preview();
                 }
                 let changed = signature(&tasks) != signature(&d.tasks.borrow());
+                if let Some(task) = tasks.iter().find(|t| t.active && !t.minimized) {
+                    let id = key(&task.name);
+                    let mut recent = d.recent.borrow_mut();
+                    if recent.first() != Some(&id) {
+                        recent.retain(|old| *old != id);
+                        recent.insert(0, id);
+                        recent.truncate(8);
+                    }
+                }
                 d.tasks.replace(tasks);
                 if changed {
                     d.redraw()
@@ -403,6 +510,7 @@ impl Dock {
             d.height.set(mon.geometry().height());
             d.redraw();
             mon.connect_geometry_notify(move |m| {
+                d.mouse.set_active(false);
                 d.width.set(m.geometry().width());
                 d.height.set(m.geometry().height());
                 d.redraw()
@@ -412,28 +520,47 @@ impl Dock {
     }
     fn reload_voice(&self) {
         if let Some(app) = gio::Application::default().and_downcast::<gtk::Application>() {
-            self.voice
-                .refresh(&app, self.ctl.clone(), self.behavior.overlays_left());
+            self.voice.refresh(
+                &app,
+                self.ctl.clone(),
+                self.behavior.overlays_left(),
+                &self.buttons[1],
+            );
         }
     }
     fn apply_preferences(self: &Rc<Self>) {
         if !self.behavior.configure() {
             return;
         }
+        self.mouse.set_active(false);
         let side = self.behavior.position().side();
         self.voice.place(self.behavior.overlays_left());
-        self.shelf
-            .set_orientation(if side { Vertical } else { Horizontal });
+        let axis = if side { Vertical } else { Horizontal };
+        self.shelf.set_orientation(axis);
+        self.layout.set_orientation(axis);
+        self.launchers.set_orientation(axis);
+        self.tray.set_orientation(axis);
+        self.layout.set_hexpand(!side);
+        self.layout.set_vexpand(side);
+        let active = self.tick.borrow().is_some();
+        if active {
+            self.refresh(true);
+        }
         let quick = &self.buttons[2];
         if side {
             quick.add_css_class("stacked")
         } else {
             quick.remove_css_class("stacked")
         }
-        status(quick);
+        if !active {
+            status(quick);
+        }
         let px = self.behavior.size().icon();
-        self.buttons[0].set_child(Some(&icons::Art::Launcher.widget(px + 1)));
-        self.buttons[1].set_child(Some(&icon("input-keyboard-symbolic", px * 3 / 4)));
+        let launch = icons::Art::Launcher.widget(px + 2);
+        launch.set_halign(gtk::Align::Center);
+        launch.set_valign(gtk::Align::Center);
+        self.buttons[0].set_child(Some(&launch));
+        self.buttons[1].set_child(Some(&icon("input-keyboard-symbolic", (px * 3 / 4).max(22))));
         self.redraw();
     }
     pub fn action(&self, action: &str, arg: &str) {
@@ -446,6 +573,8 @@ impl Dock {
             "blank" => self.ctl.send(Request::Blank),
             "idle-timeout" => self.ctl.send(Request::IdleTimeout),
             "keyboard" => self.keys.toggle(),
+            "touch" => self.mouse.set_active(false),
+            "mouse" => self.mouse.set_active(true),
             "voice-reload" => self.reload_voice(),
             "apps" => self.buttons[0].emit_clicked(),
             "quick" => self.buttons[2].emit_clicked(),
@@ -476,6 +605,19 @@ impl Dock {
             }
             self.shelf.remove(&c)
         }
+        let quick = &self.buttons[2];
+        let narrow = self.width.get() < 900;
+        if quick.has_css_class("narrow") != narrow {
+            if narrow {
+                quick.add_css_class("narrow")
+            } else {
+                quick.remove_css_class("narrow")
+            }
+            let active = self.tick.borrow().is_some();
+            if active {
+                self.refresh(true);
+            }
+        }
         let tasks = self.tasks.borrow();
         let mut ids = PINS.map(str::to_string).to_vec();
         for t in tasks.iter() {
@@ -492,8 +634,7 @@ impl Dock {
         } else {
             self.width.get()
         };
-        let limit =
-            ((length - if side { 6 * slot + 78 } else { 456 }) / (slot + 4)).max(1) as usize;
+        let limit = task_capacity(length, slot, side);
         let more = ids.len() > limit;
         for id in ids.iter().take(if more { limit - 1 } else { limit }) {
             let (name, symbol) = app_info(id);
@@ -504,32 +645,38 @@ impl Dock {
                 b.set_width_request(slot)
             }
             b.set_tooltip_text(Some(name));
-            let item = v(2);
-            item.set_valign(gtk::Align::Center);
-            item.append(&icons::application(id, symbol, px));
+            // Position the running indicator independently of the icon's center.
+            let item = gtk::Overlay::new();
+            let image = icons::application(id, symbol, px);
+            image.set_halign(gtk::Align::Center);
+            image.set_valign(gtk::Align::Center);
+            item.set_child(Some(&image));
             let active = tasks
                 .iter()
                 .any(|t| key(&t.name) == *id && t.active && !t.minimized);
             let n = tasks.iter().filter(|t| key(&t.name) == *id).count();
-            let mark = h(0);
-            mark.set_halign(gtk::Align::Center);
-            mark.set_size_request(
-                if active {
-                    23
-                } else if n > 1 {
-                    13
-                } else {
-                    6
-                },
-                4,
-            );
             if n > 0 {
-                mark.add_css_class("mark")
+                let mark = h(0);
+                mark.set_can_target(false);
+                mark.add_css_class("mark");
+                mark.set_halign(gtk::Align::Center);
+                mark.set_valign(gtk::Align::End);
+                mark.set_margin_bottom(3);
+                mark.set_size_request(
+                    if active {
+                        18
+                    } else if n > 1 {
+                        10
+                    } else {
+                        5
+                    },
+                    3,
+                );
+                item.add_overlay(&mark);
             }
             if active {
                 b.add_css_class("active")
             }
-            item.append(&mark);
             b.set_child(Some(&item));
             let held = Rc::new(Cell::new(false));
             let long = gtk::GestureLongPress::new();
@@ -642,6 +789,28 @@ impl Dock {
         popup(anchor, &scroll);
     }
 }
+fn task_capacity(length: i32, slot: i32, side: bool) -> usize {
+    // Leave space for Start, the tray, the two-line clock and the hide control.
+    let reserved = 6 * slot + if side { 96 } else { 148 };
+    ((length - reserved) / (slot + 4)).max(1) as usize
+}
+
+#[test]
+fn dock_fits_portrait_and_landscape() {
+    for size in [
+        shelf::Size::Compact,
+        shelf::Size::Standard,
+        shelf::Size::Large,
+    ] {
+        let slot = size.icon() + 20;
+        for side in [false, true] {
+            assert!(task_capacity(685, slot, side) >= PINS.len());
+            assert!(task_capacity(800, slot, side) >= PINS.len() + 1);
+            assert!(task_capacity(1280, slot, side) > task_capacity(800, slot, side));
+            assert_eq!(task_capacity(320, slot, side), 1);
+        }
+    }
+}
 fn signature(ts: &[Task]) -> Vec<(u32, &str, bool, bool)> {
     ts.iter()
         .map(|t| (t.id, t.name.as_str(), t.active, t.minimized))
@@ -725,52 +894,59 @@ fn calendar(b: &gtk::Button) {
 }
 fn quick_panel(b: &gtk::Button) {
     status(b);
-    let card = v(12);
-    pad(&card, 10);
-    card.set_width_request(340);
-    let bar = h(12);
-    let title = stretch(route());
-    title.add_css_class("heading");
-    bar.append(&title);
-    let (pct, charging) = battery();
-    bar.append(&label(&format!(
-        "{}% {}",
-        pct,
-        if charging { "充电中" } else { "" }
-    )));
-    let prefs = gtk::Button::from_icon_name("preferences-system-symbolic");
-    prefs.set_tooltip_text(Some("设置"));
-    action(&prefs, || launch_ui(&["settings"]));
-    bar.append(&prefs);
-    let power = power::button();
-    bar.append(&power);
-    card.append(&bar);
+    let card = v(4);
+    card.add_css_class("quick-panel");
+    card.set_width_request(386);
     let grid = gtk::Grid::builder()
         .column_spacing(8)
         .row_spacing(8)
         .column_homogeneous(true)
         .build();
-    for (i, (name, symbol, page)) in [
-        ("Wi-Fi", "network-wireless-symbolic", "network"),
-        ("蓝牙", "bluetooth-active-symbolic", "bluetooth"),
+    pad(&grid, 14);
+    let auto = read(config("orientation")) == "auto";
+    let network = route();
+    for (i, (name, symbol, page, active)) in [
         (
-            if read(config("orientation")) == "auto" {
-                "锁定方向"
-            } else {
-                "自动旋转"
-            },
+            "Wi-Fi",
+            "network-wireless-symbolic",
+            "network",
+            network == "Wi-Fi",
+        ),
+        ("蓝牙", "bluetooth-active-symbolic", "bluetooth", false),
+        (
+            "移动数据",
+            "network-cellular-symbolic",
+            "mobile",
+            network == "4G",
+        ),
+        (
+            if auto { "锁定方向" } else { "自动旋转" },
             "object-rotate-right-symbolic",
             "rotate",
+            !auto,
         ),
-        ("移动数据", "network-cellular-symbolic", "mobile"),
-        ("声音", "audio-volume-high-symbolic", "audio"),
-        ("息屏", "weather-clear-night-symbolic", "blank"),
+        ("声音", "audio-volume-high-symbolic", "audio", false),
+        ("息屏", "weather-clear-night-symbolic", "blank", false),
     ]
     .into_iter()
     .enumerate()
     {
-        let item = tile(symbol, name, || {});
-        item.add_css_class("tile");
+        let item = gtk::Button::new();
+        let cell = v(4);
+        let face = h(0);
+        face.add_css_class("quick-tile");
+        if active {
+            face.add_css_class("on");
+        }
+        let image = icon(symbol, 22);
+        image.set_hexpand(true);
+        face.append(&image);
+        if !matches!(page, "blank" | "rotate") {
+            face.append(&icon("go-next-symbolic", 14));
+        }
+        cell.append(&face);
+        cell.append(&gtk::Label::new(Some(name)));
+        item.set_child(Some(&cell));
         action(&item, move || {
             if page == "rotate" {
                 launch(&["/usr/local/bin/clover-rotate", "toggle"])
@@ -780,35 +956,61 @@ fn quick_panel(b: &gtk::Button) {
                 launch_ui(&["settings", page])
             }
         });
-        grid.attach(&item, i as i32 % 2, i as i32 / 2, 1, 1);
+        grid.attach(&item, i as i32 % 3, i as i32 / 3, 1, 1);
     }
     card.append(&grid);
     card.append(&settings::brightness());
+    card.append(&audio::controls(None));
+    let bar = h(8);
+    bar.add_css_class("menu-footer");
+    let (pct, charging) = battery();
+    if let Ok(level) = pct.parse::<u8>() {
+        bar.append(&icons::Art::Power(level, charging).widget(24));
+    }
+    bar.append(&stretch(&format!(
+        "{pct}% {}",
+        if charging { "充电中" } else { "" }
+    )));
+    let prefs = gtk::Button::new();
+    prefs.set_child(Some(&icons::Art::Settings.widget(24)));
+    prefs.set_tooltip_text(Some("设置"));
+    action(&prefs, || launch_ui(&["settings"]));
+    bar.append(&prefs);
+    let power = power::button();
+    bar.append(&power);
+    card.append(&bar);
     popup(b, &power::pages(&card, &power))
 }
 const APP_GAP: i32 = 12;
-const APP_ICON: i32 = 56;
-const APP_HEIGHT: i32 = 124;
+const APP_ICON: i32 = 48;
+const APP_HEIGHT: i32 = 108;
 
 fn app_layout(width: i32, side: bool) -> (i32, i32) {
     let available = (width - if side { 144 } else { 64 }).max(112);
-    let columns = ((available + APP_GAP) / (120 + APP_GAP)).clamp(1, 4);
-    let cell = ((available - (columns - 1) * APP_GAP) / columns).min(144);
+    let columns = ((available + APP_GAP) / (120 + APP_GAP)).clamp(1, 5);
+    let cell = ((available - (columns - 1) * APP_GAP) / columns).min(120);
     (columns, cell)
 }
 
-fn apps(b: &gtk::Button, width: i32, height: i32, side: bool) {
+fn apps(b: &gtk::Button, width: i32, height: i32, side: bool, recent: &[String]) {
     let (columns, cell) = app_layout(width, side);
     let menu = v(0);
+    let search = gtk::SearchEntry::new();
+    search.add_css_class("app-search");
+    search.set_placeholder_text(Some("搜索应用"));
+    pad(&search, 20);
+    search.set_margin_bottom(4);
+    menu.append(&search);
     let header = h(8);
     header.set_margin_start(24);
     header.set_margin_end(12);
     header.set_margin_top(8);
-    let title = stretch("全部应用");
+    let title = stretch("已固定");
     title.add_css_class("heading");
     header.append(&title);
-    let power = power::button();
-    header.append(&power);
+    let more = gtk::Button::with_label("全部应用  ›");
+    more.add_css_class("all-apps");
+    header.append(&more);
     let close = gtk::Button::from_icon_name("window-close-symbolic");
     close.set_tooltip_text(Some("关闭"));
     close.connect_clicked(dismiss);
@@ -821,10 +1023,13 @@ fn apps(b: &gtk::Button, width: i32, height: i32, side: bool) {
         .row_spacing(APP_GAP)
         .build();
     pad(&grid, 12);
+    grid.set_halign(gtk::Align::Start);
+    grid.set_valign(gtk::Align::Start);
     grid.set_margin_top(4);
     let mut ids = PINS.map(str::to_string).to_vec();
     ids.push("clover-settings".to_string());
     ids.push("clover-camera".to_string());
+    let pinned = ids.len();
     let mut all = gio::AppInfo::all();
     all.sort_by_key(|a| a.display_name());
     let mut entries = ids.iter().map(|id| (id.clone(), None)).collect::<Vec<_>>();
@@ -847,6 +1052,33 @@ fn apps(b: &gtk::Button, width: i32, height: i32, side: bool) {
             entries.push((id, Some(app)))
         }
     }
+    let recent_apps = v(6);
+    let recent_title = label("最近使用");
+    recent_title.add_css_class("section");
+    recent_apps.append(&recent_title);
+    let recent_row = h(8);
+    recent_row.set_homogeneous(true);
+    recent_apps.append(&recent_row);
+    recent_apps.add_css_class("recent");
+    for id in recent.iter().filter(|s| ids.contains(s)).take(3) {
+        let (name, symbol) = app_info(id);
+        let row = h(10);
+        row.append(&icons::application(id, symbol, 30));
+        let title = entries
+            .iter()
+            .find(|e| &e.0 == id)
+            .and_then(|e| e.1.as_ref())
+            .map(|a| a.display_name().to_string())
+            .unwrap_or_else(|| name.to_string());
+        row.append(&stretch(&title));
+        let item = gtk::Button::new();
+        item.set_child(Some(&row));
+        let target = id.clone();
+        action(&item, move || open(&target));
+        recent_row.append(&item);
+    }
+    let has_recent = recent_row.first_child().is_some();
+    let mut items = Vec::new();
     for (i, (id, app)) in entries.into_iter().enumerate() {
         let (name, symbol) = app_info(&id);
         let title = app
@@ -871,6 +1103,7 @@ fn apps(b: &gtk::Button, width: i32, height: i32, side: bool) {
         button.set_tooltip_text(Some(&title));
         button.set_size_request(cell, APP_HEIGHT);
         button.add_css_class("app-tile");
+        items.push((button.clone(), format!("{title} {id}").to_lowercase()));
         action(&button, move || {
             if let Some(a) = &app {
                 launch_app(a);
@@ -878,26 +1111,119 @@ fn apps(b: &gtk::Button, width: i32, height: i32, side: bool) {
                 open(&id)
             }
         });
-        grid.attach(&button, i as i32 % columns, i as i32 / columns, 1, 1)
+        if i < pinned {
+            grid.attach(&button, i as i32 % columns, i as i32 / columns, 1, 1)
+        } else {
+            button.set_visible(false);
+        }
     }
+    let body = v(4);
+    body.set_valign(gtk::Align::Start);
+    body.append(&grid);
+    body.append(&recent_apps);
+    recent_apps.set_visible(has_recent);
+    let empty = label("没有匹配的应用");
+    pad(&empty, 24);
+    empty.set_visible(false);
+    body.append(&empty);
     let scroll = gtk::ScrolledWindow::builder()
-        .child(&grid)
-        .max_content_height((height - 220).clamp(APP_HEIGHT + 16, 684))
-        .propagate_natural_height(true)
+        .child(&body)
+        .width_request(columns * cell + (columns - 1) * APP_GAP + 24)
+        .height_request((height - 350).clamp(148, 248))
         .hscrollbar_policy(gtk::PolicyType::Never)
         .build();
     menu.append(&scroll);
+    let all = Rc::new(Cell::new(false));
+    let adjustment = scroll.vadjustment();
+    let expanded = all.clone();
+    let weak = more.downgrade();
+    let items = Rc::new(items);
+    let choices = items.clone();
+    let render = Rc::new(move |q: &str| {
+        let q = q.trim().to_lowercase();
+        let Some(more) = weak.upgrade() else { return };
+        let show_all = expanded.get() || !q.is_empty();
+        title.set_text(if !q.is_empty() {
+            "搜索结果"
+        } else if show_all {
+            "全部应用"
+        } else {
+            "已固定"
+        });
+        more.set_label(if show_all {
+            "‹  返回"
+        } else {
+            "全部应用  ›"
+        });
+        recent_apps.set_visible(has_recent && !show_all);
+        let mut n = 0;
+        for (i, (item, keywords)) in choices.iter().enumerate() {
+            if item.parent().is_some() {
+                grid.remove(item);
+            }
+            let hit = (i < pinned || show_all) && keywords.contains(&q);
+            item.set_visible(hit);
+            if hit {
+                grid.attach(item, n % columns, n / columns, 1, 1);
+                n += 1;
+            }
+        }
+        empty.set_visible(n == 0);
+        adjustment.set_value(0.);
+    });
+    render("");
+    let refresh = render.clone();
+    search.connect_changed(move |s| refresh(&s.text()));
+    search.connect_stop_search(move |s| {
+        if s.text().is_empty() {
+            if let Some(p) = s
+                .ancestor(gtk::Popover::static_type())
+                .and_downcast::<gtk::Popover>()
+            {
+                p.popdown();
+            }
+        } else {
+            s.set_text("");
+        }
+    });
+    search.connect_activate(move |s| {
+        if s.text().trim().is_empty() {
+            return;
+        }
+        if let Some((item, _)) = items.iter().find(|(item, _)| item.is_visible()) {
+            item.emit_clicked();
+        }
+    });
+    let entry = search.downgrade();
+    more.connect_clicked(move |_| {
+        if let Some(entry) = entry.upgrade() {
+            all.set(!all.get() && entry.text().is_empty());
+            if !entry.text().is_empty() {
+                entry.set_text("");
+            } else {
+                render("");
+            }
+            entry.grab_focus();
+        }
+    });
+    let footer = h(10);
+    footer.add_css_class("menu-footer");
+    footer.append(&icon("computer-symbolic", 22));
+    footer.append(&stretch("Clover Nura PC"));
+    let power = power::button();
+    footer.append(&power);
+    menu.append(&footer);
     let pages = power::pages(&menu, &power);
     pages.add_css_class("app-menu");
-    popup(b, &pages)
+    popup(b, &pages);
+    search.grab_focus();
 }
 
 #[test]
 fn launcher_fits_tablet_and_narrow_displays() {
     for side in [false, true] {
-        for w in [800, 1280] {
-            assert_eq!(app_layout(w, side), (4, 144));
-        }
+        assert_eq!(app_layout(1280, side), (5, 120));
+        assert!(app_layout(800, side).0 >= 4);
         for width in [360, 480, 600, 720, 800, 1280] {
             let (cols, cell) = app_layout(width, side);
             assert!(cell >= 112);

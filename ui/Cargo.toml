@@ -1,6 +1,6 @@
 [package]
 name = "clover-ui"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 publish = false
 
@@ -48,3 +48,7 @@ path = "src/lte.rs"
 [[bin]]
 name = "clover-bt-unblock"
 path = "src/bt_unblock.rs"
+
+[[bin]]
+name = "clover-data"
+path = "src/data.rs"

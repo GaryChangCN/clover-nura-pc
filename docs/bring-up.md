@@ -457,3 +457,21 @@ The 8-inch LTE tablet ran kernel 7.4.0-clover-ipa2-52770341771-1 from the matchi
 - Both boots returned three frames per camera with the app's input modes (front 960 × 720, rear 2112 × 1568). Direct rear capture at 960 × 720 again timed out in the trial. No pictures were kept.
 - Bluetooth was powered with discovery idle. Wi-Fi did not automatically reconnect during either observation window despite a visible saved network. Explicitly activating the existing profile succeeded both times. HTTPS returned 200 bound to wlan0 and separately to clover4g on each boot. Mobile data was disconnected after testing. All three remote processors were running after 120 seconds on the normal boot.
 - On normal boot, a shell in the installed Alacritty resolved alacritty and opencode to /usr/local/bin and reported OpenCode v2.7.0. The Dock's blank and power commands changed DSI-1 from On to Off and back to On without restarting the Dock. This exercised display power only. See the separate [sleep tests](#v040-power-and-startup).
+
+### Settings and Dock layout
+
+After v0.4.0, the local ARM64 UI update passed 23 tests on the tablet. The Settings and Dock processes ran in the active labwc session, and both retained SensorProxy permission. With dictation enabled, a centered landscape window no longer reserved an extra 68 logical pixels beside the sidebar. The running indicator no longer changes the vertical center of each app icon.
+
+Checked Settings on a 150% landscape desktop with the compact bottom Dock. Earlier layout checks also covered a 125% landscape desktop with the standard right Dock and 150% portrait. At 175% portrait, checked the narrow Settings window alongside a large pinned left Dock, then maximized with an auto-hiding left Dock. The microphone cleared the category buttons in both cases. Restored the saved Dock preferences, auto-rotation and 150% scale. These checks used compositor screenshots and virtual keys. Wayland does not expose arbitrary window positions, so the clearance estimate assumes a centered or maximized Settings window.
+
+### Offline data handoff
+
+The tablet uses a single ext4 userdata filesystem for / and /home. Tested the ARM64 migration CLI on disposable roots with factory seals in tmpfs. Both upgrade and save/restore paths retained user files, a symlink, Fcitx and taskbar settings, the test extension archive and the original user shadow entry, leaving the target service account in place. A fresh headless Firefox process selected the named profile and rendered a page checking its custom preference on both copies. Extension bytes matched. Activation of a signed third-party extension was not tested.
+
+Fresh private D-Bus sessions unlocked the copied GNOME login keyring (0600, UID/GID 10000). The application resolved the saved reference and produced the expected offline XFYun signature. A separate session-only entry was unavailable. The root tests rejected tampered snapshots and modified targets and compared the entire target tree before and after an injected failure following the second swap. No actual user credentials, partition writes or reboot were involved. Power-loss recovery still relies on the verified offline root and matching boot.
+
+### Touchpad and taskbar
+
+Tested the v0.5.0 UI on the tablet at 150% scale. A disposable synthetic multitouch device sent events through labwc to the transparent Wayland layer. A separate GTK window observed two left click pairs, pointer motion, a held press across motion and release, a right click, and six wheel events. The first continuous scrolling implementation delivered no scroll events. Discrete wheel steps worked. Three contacts restored direct touch. While in pointer mode, a direct tap on the input strip opened the keyboard, another closed it and the tray icon exited the mode. Rotation to portrait stopped the mode. After re-enabling it, the next click followed the pointer from (400, 588) to (408, 598). Restored landscape afterwards. These are injected-event tests, not a physical-finger usability assessment.
+
+The tablet also passed the 26 regular UI tests. The isolated voice test ran separately on a fresh D-Bus session. Screenshots in the README show the tablet at logical resolution and include only the desktop, controls, generic application names and wallpaper.

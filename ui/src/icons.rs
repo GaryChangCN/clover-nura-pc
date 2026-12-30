@@ -33,6 +33,13 @@ fn rounded(c: &Context, x: f64, y: f64, w: f64, h: f64, r: f64, tint: u32) {
 }
 #[derive(Clone, Copy)]
 pub enum Art {
+    Display,
+    Speaker,
+    Mic,
+    Wallpaper,
+    Bluetooth,
+    Wifi,
+    Mobile,
     Launcher,
     Folder,
     Terminal,
@@ -43,6 +50,87 @@ pub enum Art {
 impl Art {
     fn draw(self, c: &Context) {
         match self {
+            Art::Display => {
+                rounded(c, 15., 22., 6., 8., 1., 0x657693);
+                rounded(c, 8., 29., 20., 3., 1.5, 0x455c7a);
+                rounded(c, 1., 5., 34., 21., 4., 0x155dba);
+                rounded(c, 4., 8., 28., 15., 1.5, 0x50bafd);
+            }
+            Art::Speaker => {
+                rounded(c, 2., 12., 11., 12., 3., 0x239cda);
+                color(c, 0x196ac0);
+                c.move_to(10., 12.);
+                c.line_to(19., 5.);
+                c.line_to(19., 31.);
+                c.line_to(10., 24.);
+                let _ = c.fill();
+                c.set_line_width(3.);
+                c.set_line_cap(LineCap::Round);
+                for r in [8., 14.] {
+                    c.arc(18., 18., r, -0.78, 0.78);
+                    let _ = c.stroke();
+                }
+            }
+            Art::Mic => {
+                rounded(c, 12., 2., 12., 21., 6., 0x149c97);
+                rounded(c, 16.5, 26., 3., 7., 1., 0x156578);
+                rounded(c, 11., 31., 14., 3., 1.5, 0x156578);
+                c.set_line_width(3.);
+                c.set_line_cap(LineCap::Round);
+                c.arc(18., 16., 11.5, 0., std::f64::consts::PI);
+                let _ = c.stroke();
+            }
+            Art::Wallpaper => {
+                rounded(c, 2., 5., 32., 26., 4., 0x8961d2);
+                rounded(c, 5., 8., 26., 20., 2., 0xe5deff);
+                rounded(c, 9., 11., 6., 6., 3., 0xf69d39);
+                color(c, 0x7653c4);
+                c.move_to(5., 27.);
+                c.line_to(12., 20.);
+                c.line_to(16., 23.);
+                c.line_to(24., 15.);
+                c.line_to(31., 22.);
+                c.line_to(31., 29.);
+                c.line_to(5., 29.);
+                let _ = c.fill();
+            }
+            Art::Bluetooth => {
+                rounded(c, 5., 1., 26., 34., 13., 0x1675dc);
+                color(c, 0xffffff);
+                c.set_line_width(2.6);
+                c.set_line_join(gtk::cairo::LineJoin::Round);
+                c.move_to(11., 12.);
+                c.line_to(24., 24.);
+                c.line_to(18., 29.);
+                c.line_to(18., 7.);
+                c.line_to(24., 12.);
+                c.line_to(11., 24.);
+                let _ = c.stroke();
+            }
+            Art::Wifi => {
+                color(c, 0x087dbb);
+                c.set_line_cap(LineCap::Round);
+                c.set_line_width(3.6);
+                for r in [9., 15., 21.] {
+                    c.arc(18., 29., r, -2.37, -0.77);
+                    let _ = c.stroke();
+                }
+                rounded(c, 15., 26., 6., 6., 3., 0x146cd1);
+            }
+            Art::Mobile => {
+                for i in 0..4 {
+                    let height = 8. + i as f64 * 6.;
+                    rounded(
+                        c,
+                        3. + i as f64 * 8.,
+                        31. - height,
+                        5.5,
+                        height,
+                        2.,
+                        0x16896e,
+                    );
+                }
+            }
             Art::Launcher => {
                 for (i, tint) in [0x1763c6, 0x4895ff, 0x4288ed, 0x1754ac]
                     .into_iter()

@@ -125,13 +125,19 @@ pub struct Shelf {
     hide_button: gtk::Button,
     current: Cell<Option<Preferences>>,
     pointer: Cell<bool>,
+    held: Cell<bool>,
     touching: Cell<bool>,
     timer: RefCell<Option<glib::SourceId>>,
     hover: Cell<u64>,
     monitor: RefCell<Option<gio::FileMonitor>>,
 }
 impl Shelf {
-    pub fn new(app: &gtk::Application, win: &gtk::ApplicationWindow, bar: &gtk::Box) -> Rc<Self> {
+    pub fn new(
+        app: &gtk::Application,
+        win: &gtk::ApplicationWindow,
+        bar: &gtk::Box,
+        tray: &gtk::Box,
+    ) -> Rc<Self> {
         let edge = layer(app, "clover-dock-edge");
         edge.set_layer(Layer::Overlay);
         edge.set_exclusive_zone(0);
@@ -150,7 +156,7 @@ impl Shelf {
         let hide_button = gtk::Button::new();
         hide_button.set_tooltip_text(Some("隐藏 Dock"));
         hide_button.add_css_class("collapse");
-        bar.append(&hide_button);
+        tray.append(&hide_button);
         let s = Rc::new(Self {
             strip: strip.clone(),
             grip,
@@ -160,6 +166,7 @@ impl Shelf {
             edge,
             current: Cell::new(None),
             pointer: Cell::new(false),
+            held: Cell::new(false),
             touching: Cell::new(false),
             timer: Default::default(),
             hover: Cell::new(0),
@@ -298,7 +305,19 @@ impl Shelf {
     pub fn position(&self) -> Position {
         self.current.get().unwrap_or_default().position
     }
+    pub fn keep_visible(self: &Rc<Self>, held: bool) {
+        self.held.set(held);
+        self.hide_button.set_sensitive(!held);
+        if held {
+            self.show()
+        } else {
+            self.arm(1800)
+        }
+    }
     fn dismiss(&self) {
+        if self.held.get() {
+            return;
+        }
         self.cancel();
         self.pointer.set(false);
         self.touching.set(false);
@@ -322,6 +341,14 @@ impl Shelf {
         self.win.set_visible(false);
         self.edge.set_visible(false);
         pos.anchor(&self.win);
+        // Only the visible taskbar spans the display. The hidden grip stays small.
+        self.win.set_resizable(true);
+        self.win.set_anchor(Edge::Top, side);
+        self.win.set_anchor(Edge::Bottom, true);
+        if !side {
+            self.win.set_anchor(Edge::Left, true);
+            self.win.set_anchor(Edge::Right, true);
+        }
         pos.anchor(&self.edge);
         self.bar
             .set_orientation(if side { Vertical } else { Horizontal });
@@ -331,13 +358,6 @@ impl Shelf {
             self.win.remove_css_class("side-dock")
         }
         self.win.set_widget_name(pos.name());
-        let mut child = self.bar.first_child();
-        while let Some(c) = child {
-            if let Some(line) = c.downcast_ref::<gtk::Separator>() {
-                line.set_orientation(if side { Horizontal } else { Vertical });
-            }
-            child = c.next_sibling()
-        }
         self.strip
             .set_size_request(if side { 14 } else { 72 }, if side { 72 } else { 14 });
         self.grip
@@ -372,6 +392,7 @@ impl Shelf {
         self.cancel();
         if !self.current.get().is_some_and(|c| c.hide)
             || !self.win.is_visible()
+            || self.held.get()
             || self.pointer.get()
             || self.touching.get()
         {
@@ -412,7 +433,7 @@ fn edge_and_settings() {
         Preferences {
             size: Size::Large,
             position: Position::Bottom,
-            hide: true
+            hide: true,
         }
     );
 }

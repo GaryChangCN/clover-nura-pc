@@ -35,7 +35,7 @@ if grep -q "^seat:" "$root/etc/group"; then chroot "$root" addgroup user seat; f
 install -Dm755 desktop/autostart "$root/etc/xdg/labwc/autostart"
 install -Dm644 desktop/50-clover-audio.conf "$root/etc/pipewire/pipewire.conf.d/50-clover-audio.conf"
 install -Dm644 desktop/51-clover-speaker.conf "$root/etc/wireplumber/wireplumber.conf.d/51-clover-speaker.conf"
-for bin in pipewire pipewire-pulse wireplumber wpctl pactl pacat secret-tool gnome-keyring-daemon timeout pw-dump gst-launch-1.0 pkexec reboot-mode cam; do test -x "$root/usr/bin/$bin"; done
+for bin in pipewire pipewire-pulse wireplumber wpctl pactl pacat secret-tool gnome-keyring-daemon dbus-daemon gdbus timeout pw-dump gst-launch-1.0 pkexec reboot-mode cam; do test -x "$root/usr/bin/$bin"; done
 test -f "$root/usr/lib/gstreamer-1.0/libgstlibcamera.so"
 # The stock card has no speaker. Marking its only output unavailable
 # disables the whole duplex profile, including the internal microphone.
@@ -89,7 +89,7 @@ for app in clover-rotate clover-wallpaper; do
   chroot "$root" "/usr/local/bin/$app" --verify
 done
 ln -sfn clover-wallpaper "$root/usr/local/bin/clover-bing"
-for app in clover-lte clover-bt-unblock; do
+for app in clover-lte clover-bt-unblock clover-data; do
   install -Dm755 "$3/ui/$app" "$root/usr/local/sbin/$app"
   chroot "$root" "/usr/local/sbin/$app" --verify
 done
@@ -195,3 +195,6 @@ ln -sfn /etc/init.d/local "$root/etc/runlevels/default/local"
 install -Dm644 desktop/lxqt.conf "$root/etc/xdg/lxqt/lxqt.conf"
 install -Dm644 desktop/lxqt.conf "$root/home/user/.config/lxqt/lxqt.conf"
 chown 10000:10000 "$root/home/user/.config/lxqt" "$root/home/user/.config/lxqt/lxqt.conf"
+
+# A keep-data install may only target the untouched, offline image.
+chroot "$root" /usr/local/sbin/clover-data --seal-image

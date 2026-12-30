@@ -19,7 +19,7 @@ unzip -q "$dest/pkg.zip" -d "$dest"
 (cd "$dest" && sha256sum -c SHA256SUMS)
 test "$(cat "$dest/source.tree")" = "$(git rev-parse HEAD:ui)"
 cmp "$dest/Cargo.lock" ui/Cargo.lock
-for app in alacritty LICENSE-APACHE LICENSE-MIT clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock; do
+for app in alacritty LICENSE-APACHE LICENSE-MIT clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock clover-data; do
   test -s "$dest/$app" && test ! -L "$dest/$app" || exit 1
   grep -Eq "^[a-f0-9]{64}  $app$" "$dest/SHA256SUMS"
 done

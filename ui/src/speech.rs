@@ -139,6 +139,13 @@ impl Service {
         };
         Ok(data[key].as_str().ok_or(EMPTY)?.to_owned())
     }
+    #[cfg(test)]
+    pub(crate) fn check_test_signature(&self) {
+        let expected=B64.encode(r#"api_key="sample", algorithm="hmac-sha256", headers="host date request-line", signature="dYKCPvBP8QmRLRErElPfuUIVNwq9CjnZFMZUKiyb8DA=""#);
+        assert!(self
+            .signed("Wed, 30 Dec 2026 11:00:00 GMT")
+            .contains(&format!("authorization={}&", encode(&expected))));
+    }
     fn signed(&self, date: &str) -> String {
         let raw = format!("host: {HOST}\ndate: {date}\nGET /v2/iat HTTP/1.1");
         let key = hmac::Key::new(hmac::HMAC_SHA256, self.secret.as_bytes());
@@ -365,10 +372,7 @@ mod tests {
     fn xfyun_matches_extension_with_synthetic_credentials() {
         let service=Service::from_config(&json!({"provider":"xfyun","xfyun":{"option":"sample","key":"sample","secret":"sample"}})).unwrap();
         // Reference vector generated independently with the extension's Web Crypto code.
-        let expected=B64.encode(r#"api_key="sample", algorithm="hmac-sha256", headers="host date request-line", signature="dYKCPvBP8QmRLRErElPfuUIVNwq9CjnZFMZUKiyb8DA=""#);
-        assert!(service
-            .signed("Wed, 30 Dec 2026 11:00:00 GMT")
-            .contains(&format!("authorization={}&", encode(&expected))));
+        service.check_test_signature();
     }
     #[test]
     fn parses_only_the_selected_http_service() {
