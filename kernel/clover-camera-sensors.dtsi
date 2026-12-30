@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// 8-inch clover LTE only. Append after clover-camera-bus.dtsi.
+// Sensor addresses are 7-bit. Leave lens actuator and EEPROM unbound.
+/ {
+	clover_rear_avdd: regulator-camera-rear-avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "clover_rear_avdd";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		vin-supply = <&vreg_bob>;
+		gpio = <&tlmm 51 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1000>;
+	};
+
+	clover_rear_dvdd: regulator-camera-rear-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "clover_rear_dvdd";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		vin-supply = <&vreg_l13a_1p8>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&clover_rear_vdig>;
+		gpio = <&pm660l_gpios 4 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1000>;
+	};
+
+	clover_front_avdd: regulator-camera-front-avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "clover_front_avdd";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		vin-supply = <&vreg_bob>;
+		gpio = <&tlmm 49 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <2000>;
+	};
+
+	// Module-specific digital enable, leave the shared L13 voltage untouched.
+	clover_front_dvdd: regulator-camera-front-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "clover_front_dvdd";
+		vin-supply = <&vreg_l13a_1p8>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&clover_front_vdig>;
+		gpio = <&pm660l_gpios 3 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <2000>;
+	};
+};
+
+&pm660l_gpios {
+	clover_rear_vdig: rear-vdig-state {
+		pins = "gpio4";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		power-source = <0>;
+		bias-disable;
+	};
+	clover_front_vdig: front-vdig-state {
+		pins = "gpio3";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		power-source = <0>;
+		bias-disable;
+	};
+};
+
+&tlmm {
+	clover_mclk0: rear-mclk-state {
+		pins = "gpio32";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+	clover_mclk1: front-mclk-state {
+		pins = "gpio33";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
+&cci_i2c0 {
+	camera@36 {
+		compatible = "ovti,ov13855";
+		reg = <0x36>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&clover_mclk0>;
+		clocks = <&mmcc CAMSS_MCLK0_CLK>;
+		assigned-clocks = <&mmcc MCLK0_CLK_SRC>;
+		assigned-clock-rates = <24000000>;
+		avdd-supply = <&clover_rear_avdd>;
+		dvdd-supply = <&clover_rear_dvdd>;
+		dovdd-supply = <&vreg_l11a_1p8>;
+		reset-gpios = <&tlmm 46 GPIO_ACTIVE_LOW>;
+		pwdn-gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
+		orientation = <1>;
+		rotation = <90>;
+		port {
+			clover_rear: endpoint {
+				remote-endpoint = <&clover_phy0>;
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <550000000 275000000>;
+			};
+		};
+	};
+};
+
+&cci_i2c1 {
+	camera@18 {
+		compatible = "samsung,s5k5e8";
+		reg = <0x18>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&clover_mclk1>;
+		clocks = <&mmcc CAMSS_MCLK1_CLK>;
+		assigned-clocks = <&mmcc MCLK1_CLK_SRC>;
+		assigned-clock-rates = <24000000>;
+		avdd-supply = <&clover_front_avdd>;
+		dvdd-supply = <&clover_front_dvdd>;
+		dovdd-supply = <&vreg_l11a_1p8>;
+		reset-gpios = <&tlmm 52 GPIO_ACTIVE_LOW>;
+		orientation = <0>;
+		rotation = <270>;
+		port {
+			clover_front: endpoint {
+				remote-endpoint = <&clover_phy2>;
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <418000000>;
+			};
+		};
+	};
+};
+
+// The pinned CAMSS driver uses zero-based data positions for the legacy PHY.
+&camss {
+	ports {
+		port@0 {
+			reg = <0>;
+			clover_phy0: endpoint {
+				remote-endpoint = <&clover_rear>;
+				clock-lanes = <4>;
+				data-lanes = <0 1 2 3>;
+			};
+		};
+		port@2 {
+			reg = <2>;
+			clover_phy2: endpoint {
+				remote-endpoint = <&clover_front>;
+				clock-lanes = <4>;
+				data-lanes = <0 1>;
+			};
+		};
+	};
+};

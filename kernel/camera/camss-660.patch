@@ -1,0 +1,56 @@
+diff --git a/drivers/media/platform/qcom/camss/camss-ispif.c b/drivers/media/platform/qcom/camss/camss-ispif.c
+index 4f08c6d..eae8e1b 100644
+--- a/drivers/media/platform/qcom/camss/camss-ispif.c
++++ b/drivers/media/platform/qcom/camss/camss-ispif.c
+@@ -332 +332 @@ static int ispif_reset(struct ispif_device *ispif, u8 vfe_id)
+-		return ret;
++		goto put_vfe0;
+@@ -338 +338 @@ static int ispif_reset(struct ispif_device *ispif, u8 vfe_id)
+-		return ret;
++		goto put_vfe1;
+@@ -346 +346 @@ static int ispif_reset(struct ispif_device *ispif, u8 vfe_id)
+-	camss_pm_domain_off(camss, PM_DOMAIN_VFE0);
++put_vfe1:
+@@ -347,0 +348,2 @@ static int ispif_reset(struct ispif_device *ispif, u8 vfe_id)
++put_vfe0:
++	camss_pm_domain_off(camss, PM_DOMAIN_VFE0);
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platform/qcom/camss/camss-vfe.c
+index ad09593..eb33c3e 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe.c
+@@ -879,0 +880,5 @@ void vfe_pm_domain_off(struct vfe_device *vfe)
++	if (WARN_ON(!vfe->genpd_users))
++		return;
++	if (--vfe->genpd_users)
++		return;
++
+@@ -894,0 +900,5 @@ int vfe_pm_domain_on(struct vfe_device *vfe)
++	/* ISPIF reset temporarily needs both domains, including the running VFE. */
++	if (vfe->genpd_users) {
++		vfe->genpd_users++;
++		return 0;
++	}
+@@ -900,0 +911 @@ int vfe_pm_domain_on(struct vfe_device *vfe)
++	vfe->genpd_users = 1;
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe.h b/drivers/media/platform/qcom/camss/camss-vfe.h
+index ae9dad3..46cfcf9 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe.h
++++ b/drivers/media/platform/qcom/camss/camss-vfe.h
+@@ -171,0 +172 @@ struct vfe_device {
++	unsigned int genpd_users; /* serialized by power_lock */
+diff --git a/drivers/media/platform/qcom/camss/camss.c b/drivers/media/platform/qcom/camss/camss.c
+index f8e5cf9..4170506 100644
+--- a/drivers/media/platform/qcom/camss/camss.c
++++ b/drivers/media/platform/qcom/camss/camss.c
+@@ -4593,0 +4594 @@ int camss_pm_domain_on(struct camss *camss, int id)
++		mutex_lock(&vfe->power_lock);
+@@ -4594,0 +4596 @@ int camss_pm_domain_on(struct camss *camss, int id)
++		mutex_unlock(&vfe->power_lock);
+@@ -4604,0 +4607 @@ void camss_pm_domain_off(struct camss *camss, int id)
++		mutex_lock(&vfe->power_lock);
+@@ -4605,0 +4609 @@ void camss_pm_domain_off(struct camss *camss, int id)
++		mutex_unlock(&vfe->power_lock);
+@@ -5449 +5453,2 @@ static int camss_probe(struct platform_device *pdev)
+-	    camss->res->version == CAMSS_8x96) {
++	    camss->res->version == CAMSS_8x96 ||
++	    camss->res->version == CAMSS_660) {

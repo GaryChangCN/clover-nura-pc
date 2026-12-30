@@ -1,0 +1,51 @@
+name: Clover UI · Rust + GTK4
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .cargo-cache/registry
+            ui/target
+          key: alpine-aarch64-v1-${{ hashFiles('ui/Cargo.*') }}-${{ github.run_id }}
+          restore-keys: |
+            alpine-aarch64-v1-${{ hashFiles('ui/Cargo.*') }}-
+            alpine-aarch64-v1-
+      - name: Build native musl binary
+        run: |
+          mkdir -p dist .cargo-cache ui/target
+          docker run --rm -v "$PWD:/work" -w /work/ui \
+            -e CARGO_HOME=/work/.cargo-cache -e CARGO_BUILD_JOBS=2 \
+            -e OWNER="$(id -u):$(id -g)" alpine:edge sh -ec '
+              trap "chown -R $OWNER /work/.cargo-cache target ../dist" EXIT
+              apk add --no-cache cargo rust gcc musl-dev pkgconf gtk4.0-dev gtk4-layer-shell-dev networkmanager-dev binutils libqmi-dev libqrtr-glib-dev curl-dev
+              cargo build --locked --release --bins
+              cp Cargo.lock ../dist/
+              for app in clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock; do
+                cp "target/release/$app" ../dist/
+                "../dist/$app" --verify
+              done
+              for app in clover-rotate clover-wallpaper clover-lte clover-bt-unblock; do
+                if readelf -d "../dist/$app" | grep -q "libgtk-"; then exit 1; fi
+              done
+              cp -L /usr/lib/libgtk4-layer-shell.so.0 ../dist/
+              readelf -d ../dist/clover-ui | grep NEEDED
+              ldd ../dist/clover-ui >/dev/null
+              cargo test --locked --release
+            '
+          git rev-parse HEAD:ui >dist/source.tree
+          cd dist && sha256sum clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock libgtk4-layer-shell.so.0 Cargo.lock source.tree > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clover-ui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+          retention-days: 14
+          if-no-files-found: error

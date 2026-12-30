@@ -1,0 +1,76 @@
+window {background:#f1f5fa; color:#1a304c; font:15px "Noto Sans SC",sans-serif;}
+window.layer {background:transparent;}
+headerbar {background:#f1f5fa; color:#1a304c; box-shadow:none; border:0;}
+button {background:none; color:#1a304c; padding:0 12px; border:0; border-radius:9px;
+ min-width:22px; min-height:44px; box-shadow:none; text-shadow:none; transition:none;}
+button:hover {background:#e1edff;}
+button:active {background:#c5ddfb;}
+button:disabled {opacity:.55;}
+button:focus-visible {outline:2px solid #1763c6; outline-offset:-2px;}
+button.selected,button.primary,button.enter {background:#1763c6; color:white;}
+button.selected:hover,button.primary:hover {background:#1153ac;}
+button.light {background:#e7f0fc; color:#12519e;}
+button.light:hover {background:#d3e6fd;}
+button.danger {color:#bc342c;}
+.heading {font-size:21px; font-weight:650;}
+.muted {font-size:13px;color:#47617d;}
+.panel {background:white; border-radius:12px; padding:8px;}
+.nav {background:#dbeafe;color:#124e99;box-shadow:inset 3px 0 #1763c6;}
+.shelf, popover > contents {background:#f6f9ff; border:1px solid #d7e3f2;
+ border-radius:16px; padding:5px; box-shadow:0 2px 4px alpha(#132a43,.14);color:#1a304c;}
+.shelf button {min-height:48px;min-width:36px;padding:0 5px;border-radius:11px;}
+.shelf .active {background:#e0edff;}
+.shelf .mark {min-height:4px;border-radius:3px; background:#7290ac;}
+.shelf .active .mark {background:#1763c6;}
+.shelf .clock {font-weight:600; font-feature-settings:"tnum"; min-width:58px;}
+.shelf separator {background:#ccd9e8; min-width:1px; margin:9px 4px;}
+popover button {min-height:44px; padding:0 10px;}
+popover .tile {background:white;padding:8px 5px;}
+popover .tile:hover {background:#e0edff;}
+popover.launcher > contents {
+ background:linear-gradient(to bottom, #f9fbff, #f1f5fa);
+ border:1px solid #d7e3f2; border-radius:16px;
+ box-shadow:0 3px 8px alpha(#132a43,.15);
+}
+popover .app-menu button {min-width:44px; min-height:44px; padding:0; border-radius:10px;}
+popover .app-menu button.app-tile {
+ background:transparent; padding:4px 6px;
+ color:#1a304c; font-size:18px; font-weight:500;
+}
+popover .app-menu button:hover {background:#e0edff;}
+popover .app-menu button:active {background:#c5ddfb;}
+popover .app-menu button:focus-visible {outline:2px solid #1763c6; outline-offset:-2px;}
+popover button.power-button, popover .app-menu button.power-button {padding:0 12px; font-size:16px;}
+popover button.power-row, popover .app-menu button.power-row {
+ background:white; padding:0 16px; min-height:52px; font-size:16px;
+}
+popover button.power-row:hover, popover .app-menu button.power-row:hover {background:#e0edff;}
+popover button.power-row:active, popover .app-menu button.power-row:active {background:#c5ddfb;}
+popover .app-menu button.primary:hover {background:#1153ac;}
+window.keyboard {background:#e6eef9;}
+.keyboard button {background:white; min-height:44px; min-width:0; padding:0; font-size:18px;
+ box-shadow:0 1px #c1d2e3;}
+.keyboard button.fn {background:#d4e1f2;font-size:14px;}
+.keyboard button.enter,.keyboard button.selected {background:#1763c6;color:white;}
+.keyboard button:active {background:#a5caff;color:#12386d;}
+entry, passwordentry {min-height:42px;}
+scale {min-height:32px;}
+scale highlight {background:#1763c6;}
+
+popover .month button {padding:0;min-width:44px;min-height:40px;}
+.shelf .ime {color:#1763c6;font-weight:650;}
+.shelf.compact button {min-height:44px;min-width:36px;padding:0 4px;}
+.shelf.large button {min-height:58px;min-width:46px;padding:0 6px;}
+.shelf.large .clock,.shelf.large .ime {font-size:17px;}
+.shelf.large {border-radius:20px;}
+.shelf.compact {padding:3px;}
+.wall-preview {border-radius:9px;background:#dce8f4;}
+.reveal-strip {background:rgba(0,0,0,0.005);}
+.reveal-grip {background:rgba(241,245,250,0.85);border-radius:3px;box-shadow:0 0 0 1px alpha(#132a43,.42);}
+.side-dock .shelf separator {min-height:1px;min-width:0;margin:3px 8px;}
+.side-dock .shelf .clock {min-width:44px;font-size:14px;}
+.side-dock .shelf .stacked {font-size:13px;}
+.side-dock .shelf button {padding:0 4px;}
+.shelf button.collapse {color:#486383;}
+.keyboard .ime {font-size:16px;color:#1763c6;font-weight:650;}
+.keyboard-hint {color:#f6f9ff;background:alpha(#1a304c,.52);border-radius:5px;padding:0 7px;}

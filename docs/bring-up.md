@@ -1,0 +1,322 @@
+# Mi Pad 4 LTE bring-up notes
+
+See the [desktop integration rules](../desktop/AGENTS.md), [UI guide](ui.md) and [desktop checks](desktop-checks.md) for session setup, design and XWayland lifecycle testing. The packaged labwc retains XWayland compatibility. Fcitx5 runs without the XCB or XIM add-ons, so XWayland can exit when idle. Legacy applications that rely exclusively on XIM may need a separate input configuration.
+
+Tested from microSD with temporary fastboot boot on the 8-inch LTE hardware. Linux 7.2.15-sdm660 identified the device correctly. The USB SSH connection, charging indication, 1920 × 1200 landscape session, touch panel and panel buttons worked. BlueZ powered up and discovered nearby devices. Wi-Fi scanning worked. Peripheral pairing and reconnect, sustained Wi-Fi, sound, suspend and internal installation require separate tests.
+
+* The 8-inch screen reports `generic ft5x06 (3b)` over I²C. Its touch ranges are 1200 × 1920. Explicitly map the device to DSI-1 and retain native touch. On the tested labwc 0.20.3 setup, forcing mouse emulation without a physical pointer prevented GTK clicks. Mapping the output and adding the Plus port's 90-degree calibration together rotated the coordinates twice. Use the identity matrix and let the mapped output rotate the input. Run `clover-touch-check` from a desktop terminal for a three-point check. Escape cancels.
+* TinyDM launches labwc via dbus-run-session. Without a session bus, the Bluetooth daemon can be online while Blueman fails to start. Mako handles desktop notifications.
+* The [Plus touch mapping script](https://github.com/zhoulei135770/xiaomipad4plus_postmarketos_Desktop_linux/blob/main/tools/device/tablet-touch-matrix) and [panel layout](https://github.com/zhoulei135770/xiaomipad4plus_postmarketos_Desktop_linux/blob/main/debian/configs/home/zhoulei/.config/lxqt/panel.conf) informed this setup. Its Goodix I²C binding is specific to the Plus.
+* The kernel enumerated internal flash and the removable card differently from recovery. Always verify the storage type, size, filesystem UUID and mount source. Avoid hard-coded block numbering. Original firmware partitions are still needed for read-only firmware retrieval.
+
+## Terminal fonts
+
+Foot 1.29.0 originally used 8 pt DejaVu Sans Mono. A Chinese character probe matched the Korean CJK variant. At 150% scale on the 8-inch display, the [new default](../desktop/foot.ini) rendered 12 pt JetBrains Mono at 24 physical pixels with a 14 × 33 pixel cell. A test window showed aligned Chinese and Latin columns, box drawing, bold and italic text, Git and folder icons, and emoji. With the touch keyboard open, the compositor fitted 96 columns and 19 rows. The existing terminal sessions were left open.
+
+For the live test, only the four regular, bold, italic and bold italic faces and the mono symbol font were extracted from verified Alpine packages (about 3.5 MiB total). The image uses the distribution packages and validates the resolved families. It has not yet been boot-tested with these defaults.
+
+### Alacritty and Foot on the 8-inch tablet
+
+After removing the user-local Ghostty trial, we tested Alpine community's Alacritty 0.17.0 on Wayland. Its log identified FD512, Mesa 26.3.3 and an OpenGL ES 3.1 context with the GLES 2 renderer. An isolated 2.5-second kernel trace restricted to each test process and its threads counted 52 `msm_gpu_submit` events for Alacritty and zero for Foot during the same scrolling exercise. Both windows still went through labwc. Alacritty is installed only on the development tablet.
+
+The test used 12 pt JetBrains Mono at 150% scale, 14 × 33 pixel cells, 96 × 18 terminal grids and 1,000 lines of scrollback. We alternated individual windows with the original OpenCode session still running in another Foot window. Each cell below reports the median of three runs. Memory and CPU time are for the terminal process alone.
+
+| Measurement | Foot 1.29 | Alacritty 0.17 |
+| --- | ---: | ---: |
+| Process launch to first cursor reply | 358 ms | 706 ms |
+| Idle PSS | 11.6 MiB | 61.5 MiB |
+| PSS after 10,000 colored bilingual lines | 13.0 MiB | 63.7 MiB |
+| Time to process those lines and reply | 118 ms | 163 ms |
+| CPU time for 90 single-line updates | 0.42 s | 0.47 s |
+| CPU time for 90 whole-screen updates | 2.08 s | 0.49 s |
+
+Both paced tests ran at 30 updates per second and included 220 ms to settle. The second rewrote all 18 rows with changing text, colors and a status line. An additional run recorded 90 Wayland surface commits from each emulator during that interval. The workload simulated an interactive text UI. It did not measure OpenCode itself, actual display frame rate, total system energy or input-to-display latency. The burst measurement used terminal cursor replies.
+
+### Ghostty trial on the 8-inch tablet
+
+Foot was the default during this test. The user-local Ghostty installation was removed afterwards. Alpine edge/testing package `1.4.0_git20261209-r1` reports `1.4.1-dev`. The Wayland EGL probe returned desktop OpenGL 3.1 on FD512 with Mesa 26.3.3. Requesting 4.3 returned EGL_BAD_MATCH. [Ghostty 1.4 requires desktop OpenGL 4.3](https://ghostty.org/docs/install/release-notes/1-4-0). The launcher uses llvmpipe for Ghostty, Cairo for its GTK widgets and no llvmpipe worker threads. A probe started inside the terminal still reported FD512.
+
+The following are medians of three runs per emulator at 96 columns × 18 rows, 12 pt JetBrains Mono and 150% scale on the same running session. Each run started a new process. An existing Foot window with OpenCode remained open. PSS is proportional memory from the emulator process alone. The workload was a small Rust PTY client. It queried cursor position to check readiness and to delimit bursts.
+
+| Measurement | Foot 1.29 | Ghostty with llvmpipe |
+| --- | ---: | ---: |
+| Launch to first cursor reply | 337 ms | 2690 ms |
+| Idle PSS | 11.4 MiB | 178.3 MiB |
+| Time to process 10,000 colored bilingual lines | 127 ms | 107 ms |
+| PSS after burst | 12.8 MiB | 184.4 MiB |
+| Process CPU time for 90 updates at 30 Hz plus 220 ms settling | 0.42 s | 3.40 s |
+
+Cursor replies measure terminal processing. The display can skip intermediate frames, so the burst result cannot establish scrolling smoothness. The Ghostty renderer used about one CPU core even with a stationary prompt and cursor blinking disabled. A separate launcher test confirmed two tabs in the same process. Sampled PSS rose from about 177 to 203 MiB in that window. Keep the trial out of the default image pending a more efficient renderer.
+
+## OpenCode terminal test
+
+On the 8-inch tablet we verified the [2.7.0 ARM64 musl archive](https://github.com/anomalyco/opencode/releases/tag/v2.7.0) and extracted the executable on tmpfs. The device had no Node.js runtime. With an isolated home, separate temporary directory and empty workspace, `opencode --standalone` displayed the prompt in a pseudo-terminal and exited with status 0. The musl loader resolved libstdc++, libc and libgcc_s. The model list included `opencode/deepseek-v4.1-flash-free` at test time. No inference request was sent. Model availability and billing are provider-controlled. This test did not boot a new image.
+
+## LTE data is unavailable on the stock 7.2.15-sdm660 build
+
+The 8-inch device reported a present, ready USIM over QMI on QRTR node 0. A single manual radio test showed LTE registration and packet-service attachment at 4 and 12 seconds. By 30 seconds the modem had restarted with `ipa_util.c:1089:IPA Assert`. The Wi-Fi firmware also crashed and recovered. A fresh Wi-Fi scan worked. No mobile data session was requested. This image does not force the radio online or retry on a timer.
+
+The running device tree had no IPA node, the IPA module lacked this SoC's hardware match and no cellular network interface appeared. An APN alone cannot supply that interface. The [community IPA v2 series](https://lore.kernel.org/netdev/20261222-qcom-ipa2-support-v4-0-ac7b6601260d@mainlining.org/) reports data on the Plus. The [experimental SDM660 tree](https://github.com/sdm660-mainline/linux/commit/e760b11d5baab0439c601334a3bce247f62ba96a) enables IPA and its BAM transport in the shared clover device tree. Neither has been validated on this 8-inch tablet. A test kernel needs its own matching modules, DTB and initramfs. Keep the working microSD boot path available.
+
+## Resource use on one 4 GB tablet
+
+On an idle 7.4 microSD boot with LTE connected, Bluetooth powered on, Firefox closed and the keyboard hidden, Linux reported 2,898 MiB available out of 3,632 MiB. Swap usage was zero. Total CPU busy time was 1.3% over ten seconds. This is a snapshot. Bluetooth discovery in a busy area can temporarily consume substantially more CPU.
+
+Before the on-demand change, the combined PSS of labwc, LXQt Panel, its policy agent, Xwayland, Mako and swaybg was 133 MiB. Including Fcitx and the network applet brought it to 168 MiB. Blueman's two tray processes used another 64 MiB. Opening the on-screen keyboard used about 6 MiB in a separate sample. Other applications, cached graphics and file sharing change these figures.
+
+For context, a temporary `postmarketos-ui-lxqt` session in a separate namespace on this tablet used about 196 MiB PSS including Xvfb, Openbox, PCManFM-Qt, LXQt services, Fcitx and the network applet. This was a second session with shared libraries, no system bus or physical display and incomplete power management. The figures cover different processes. A full Xorg boot would be needed to measure the difference fairly.
+
+Three read-only runs bypassing the Linux page cache produced the following medians. Each run used 48 sequential 1 MiB reads and 512 random 4 KiB reads, one at a time. The eMMC test used the Android system partition. The microSD test used the running Linux root partition.
+
+| Storage | Sequential MiB/s | Random 4 KiB reads/s |
+|---|---:|---:|
+| Internal eMMC | 204.0 | 1,762 |
+| Test microSD | 69.9 | 887 |
+
+No writes or internal installation were involved. Application launch times also depend on CPU, decompression and caches.
+
+## Optional 8-inch IPA v2 experiment
+
+The [separate workflow](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ipa2.yml) builds the community [SDM660 7.4 IPA2 tree](https://github.com/sdm660-mainline/linux/tree/36d4d5d5474c8c87fae54d06e3bfd12f0841d032) on GitHub ARM64. The pin includes BAM, IOMMU grouping, IPA 2.6L and the clover enablement. The SDM660 shares the `qcom,sdm630-ipa` compatible. The base configuration comes from Nura's 7.2.15-sdm660 kernel. Each build has a distinct release suffix. CI checks the model, display, touchscreen and IPA/BAM nodes, and packages modules with the matching image. The desktop workflow can now consume this kernel as a second, optional boot image. The steps below document the original manual path for a pre-existing SD installation.
+
+### Installation on an existing microSD system
+
+Skip this section if the release already includes boot-ipa2.img and its matching root partition. Use a trusted successful workflow run and inspect the source before deploying. The following steps assume this repository's ext4 microSD setup and the original, matching temporary boot image saved on the host. Keep its SHA-256 and Fastboot command available. Do not start if you cannot reach Fastboot with the hardware keys.
+
+1. While booted into the working microSD Linux system, verify USB SSH with a pinned host key. Run `bash kernel/stream.sh RUN_ID ATTEMPT SSH_ALIAS` in this checkout. Set `CLOVER_SSH_CONFIG` for a separate SSH config. This pipes the GitHub ZIP through the host into a new private directory in the tablet user's home. No GitHub token goes on the tablet. Check the printed digest against the run.
+2. Copy the reviewed `kernel/stage.py` to the tablet. On the tablet run `sudo python3 -I stage.py "$HOME/.clover-ipa2-RUN_ID-ATTEMPT/artifact.zip" sha256:DIGEST RUN_ID-ATTEMPT` with the printed values. It checks the model, SD root, UUID, artifact, modules and boot payload. It uses a private mount namespace to generate the matching initramfs, intercepts boot-deploy with a copy-only helper, and installs only the new version under `/usr/lib/modules`. Neither the existing boot files nor the Android boot partition need an update.
+3. Copy only `/var/lib/clover-ipa2/RUN_ID-ATTEMPT/boot.img` from the tablet to a separate location on the host using SSH with sudo. Confirm its SHA-256 against the printed temporary image digest. Remove the verified transfer ZIP from the tablet after staging. Keep both boot images tied to this same microSD UUID.
+4. Shut down cleanly. Enter Fastboot with volume down and power, then use `fastboot -s SERIAL boot /path/to/experimental/boot.img`. The host must have the image before the tablet enters Fastboot. For rollback repeat with the original image. Do not expect a normal reboot to start Android unless the original eMMC boot partition has been verified intact. Avoid disk writes from Android to the Linux card.
+5. Verify `uname -r`, the SD root, display, touch, USB, Wi-Fi, Bluetooth, kernel messages and IPA network device before attempting any radio or data session. The workflow does not configure an APN or enable automatic modem retries. The presence of a network interface alone does not establish working mobile data.
+
+### 8-inch IPA2 test results
+
+The first IPA2 build booted from microSD as 7.4.0-clover-ipa2-52451445706-1. The 2.6L driver exposed rmnet_ipa0. LTE registration persisted past the old crash interval. IPv4 DNS and HTTPS succeeded with Wi-Fi disconnected, including real pages in Firefox. The data session was stopped and reconnected. This test does not establish long-term stability, roaming, voice, SMS, IPv6, or suspend support. Bluetooth failed on this boot during a QCA firmware download, and the controller did not recover in place. Keep the previous boot image.
+
+Current builds install the Rust LTE helper with the desktop. To update an older IPA2 installation, verify the matching ARM64 artifact, set `ui_dir` to its extracted directory and check its dependencies (libqmi, libqrtr, qmicli, iproute2 and NetworkManager). Stop an existing session using its original helper before replacing it. Run these steps only when a mobile data connection is wanted.
+
+```sh
+sudo install -Dm755 "$ui_dir/clover-lte" /usr/local/sbin/clover-lte
+sudo install -Dm644 kernel/clover-lte.desktop /usr/local/share/applications/clover-lte.desktop
+sudo /usr/local/sbin/clover-lte on
+/usr/local/sbin/clover-lte status
+# When finished:
+sudo /usr/local/sbin/clover-lte off
+```
+
+The helper checks for non-roaming LTE at connection time, reads the attached APN, maps the modem's RX to the AP's TX and vice versa, and uses plain QMAP on mux 1. One QMI WDS client holds the data session open. NetworkManager handles addressing, DNS and routing with a temporary metered profile and a high route metric to prefer Wi-Fi. Mobile data must be started manually after a reboot. No personal APN, SIM identifiers or provider addresses are included. No Android services are required.
+
+### Firefox with hardware rendering
+
+On Adreno 512 / Mesa 26.3.3 we saw recurring black blocks in the browser toolbar. The affected process was started over SSH without the Nura SDM660 profile setting. `scripts/firefox.sh` uses native Wayland and includes `noblit` in `FD_MESA_DEBUG` even outside a login shell. Labwc invokes local helpers by absolute path because TinyDM may omit /usr/local/bin from PATH.
+
+Software rendering was useful as a diagnostic control. The current setup keeps GPU rendering enabled for both Firefox and labwc. On the 8-inch device, kernel tracing showed the Firefox Renderer thread submitting work to the GPU. We sampled 88 toolbar frames during 36 local page loads and 87 during a live web test. No large dark rectangles recurred in those samples. The user also confirmed normal refresh and scrolling. This does not establish that all sites or video decoding are hardware accelerated.
+
+With Firefox 162.0.1 and the installed v0.2.0 kernel, a silent, synthetic 1280 × 720 H.264 MP4 at 30 fps was opened in a disposable profile via the regular Wayland launcher. The RDD log first reported failed VA-API initialization. The V4L2-DRM decoder initialized with `hw: "true"`, then `CreateImageV4L2` reported a DMA-BUF allocation error. Firefox disabled hardware decoding for that playback and produced H.264 frames with `hw: "false"`. An open render node or an active Venus controller alone is insufficient evidence of sustained hardware decode. A separate VP9 test coincided with loss of the SSH session. No VP9 conclusion or causal diagnosis is available from that observation.
+
+When upgrading from the short-lived software test, remove only its `/usr/lib/firefox/defaults/pref/clover.js` and replace the launcher before restarting Firefox. Avoid overriding user preferences globally.
+
+### Firefox Venus H264
+
+On v0.3.0 with Firefox 162.0.1 and Alpine FFmpeg 9.1-r1, the stand-alone
+`h264_v4l2m2m` decoder produced 90 NV12 frames. Stock Firefox initialized
+hardware decoding, failed in CreateImageV4L2 on its first frame and then
+selected a software decoder. The wrapper supplied a mapped NV12 frame
+where Firefox expected a DRM PRIME descriptor.
+
+The [FFmpeg patch](../scripts/ffmpeg-venus.patch) negotiates DRM PRIME,
+exports one linear Venus NV12 object with explicit Y and UV offsets and
+holds the capture slot for the lifetime of the frame. Packet timing is
+matched by presentation timestamp to handle reordered frames. Only the
+H.264 V4L2 decoder is enabled in this build. The launcher looks up the
+decoder by name. Its node changed from video6 to video7 across a restart.
+The system libraries, Firefox preferences and sandbox are unchanged.
+
+| Local test at 30 fps | Firefox decoder output | Observation |
+| --- | --- | --- |
+| 1280 × 720, 12 s | 360 hardware frames | Visible test pattern, 360 again after reboot |
+| 1920 × 1080, 8 s | 240 hardware frames | Visible pattern, repeated with silent AAC via the installed launcher |
+| 1280 × 720, hardware decoding disabled in a disposable profile | 360 software frames | No decoder errors |
+
+On the reboot check the Venus interrupt count rose from 5 to 696 and
+runtime power returned to suspended after exit. These are decoded frame
+counts, not measurements of display drops.
+
+The HTTP control used a 24 s 720p file with byte ranges over USB. On a
+backward seek the first build delivered two stale pictures ahead of
+the target. The revised flush callback retires both queues and opens
+new ones on the next decode request. After forward and backward seeks
+the first returned frames covered the requested timestamps, and decoding
+continued in hardware through the last frame. Adaptive streams, VP9,
+AV1, protected content and sustained playback remain unverified.
+
+To repeat, open a local muted H.264 test page in a fresh profile via
+`/usr/local/bin/clover-firefox -no-remote -profile "$profile" "$url"`
+with `MOZ_LOG=PlatformDecoderModule:5,FFmpegVideo:5,MediaFormatReader:4`.
+Check the sequence of V4L2 output timestamps, video ReturnOutput counts,
+errors and software fallback together with `grep venus /proc/interrupts`.
+Use `CLOVER_VENUS=0` for the distribution library control. Close existing
+instances before testing the ordinary launcher. Alpine package changes
+disable the private library until its source, checksum and package guards
+are reviewed together. Rebuild inputs and license are in
+`/usr/local/share/clover/ffmpeg/` on the tablet.
+
+### Search suggestions alternating between frames
+
+On the 8-inch tablet with Mesa 26.3.3 and wlroots 0.20, the suggestion area on the Baidu homepage sometimes alternated between two previously seen images after English input. The top edge of the search box stayed in place. It also happened with direct key events that bypassed the touch keyboard. Changing Firefox partial presentation settings, disabling DMA-BUF or adding Freedreno flags did not consistently prevent it. Those experiments used disposable profiles.
+
+Forcing full redraws with `WLR_SCENE_DEBUG_DAMAGE=rerender` stopped the alternation, but the user reported slower interaction across the desktop. TinyDM now sets only `WLR_RENDER_NO_EXPLICIT_SYNC=1` in `/etc/tinydm.d/env-wayland.d/90-clover-render.sh` before labwc starts. This changes wlroots renderer synchronization across the session and keeps GPU rendering and normal damage tracking. The test isolates a dependency on the synchronization path. The underlying fault could still be in wlroots, Mesa or the kernel.
+
+We used a disposable Firefox profile in landscape at 150% scale with the touch keyboard open. An offline page incremented a number in six fixed rows every 450 ms. We hashed the same visible region of rows 3–5 in three 4.1-second capture runs per configuration. Each return to a previously seen image after an intervening change counted once per transition. Consecutive identical samples counted as one image.
+
+| Partial redraw mode | Samples | Returns per run |
+| --- | ---: | --- |
+| Default synchronization | 488 | 20, 10, 11 |
+| Explicit synchronization disabled | 492 | 0, 0, 0 |
+
+Ten Baidu input sequences across two sessions with explicit sync disabled showed no sustained alternation after typing stopped. These included backspace and direct key events. Live suggestions can legitimately repeat during edits, so only the offline page was used for counting returns.
+
+A separate Wayland test updated a small patch on every capture cycle and a larger patch every tenth cycle. In 3.1 seconds it completed 62 cycles with forced full redraws and 93 with partial redraws and explicit sync disabled. Capture itself can trigger redraws. These counts measure the test loop only. Display frame rate and power usage remain unmeasured.
+
+After a driver update, save open work, move the TinyDM override outside its sourced directory and log back in. Check the labwc environment, then repeat the offline test and the live typing, deletion and scrolling tests. Restore the override and log back in if the problem returns.
+
+### WCN3990 power cycle
+
+In v0.3.0 the Settings switch turned BlueZ Powered and Discovering off.
+After one request to turn power back on, crbtfw21.tlv timed out (-110).
+The kernel's own retries failed. The receive worker waited inside
+hci_event_packet immediately after vendor event dispatch, and the other
+worker waited in msft_do_open. Both were blocked on the HCI device lock.
+On the pinned kernel, msft_vendor_evt returns with that lock held if the
+vendor event is shorter than the MSFT prefix. The running module's branch
+skips mutex_unlock. The [patch](../kernel/msft-vendor-unlock.patch) takes
+the existing unlock path and was checked against the pinned source.
+
+The old kernel recovered after syncing, remounting userdata read-only
+and restarting through SysRq. The controller powered on around 34 s.
+A five-second discovery found 23 devices and stopped. No pairing took
+place. This confirms recovery only.
+
+The patched Actions build
+used the same DTB and kernel configuration as v0.3.0 except for the
+kernel release name. The compiled short-event branch now jumps to
+mutex_unlock. The generic package digest matched the build log. Only
+the tablet generated the device-specific boot image.
+
+Fastboot loaded the trial with the matching module tree mounted on
+tmpfs. The active Bluetooth module matched the patched artifact. Three
+off/on cycles in Settings completed with discovery after each. The
+second shutdown also stopped an active scan. After the third shutdown,
+closing and reopening Settings correctly showed Bluetooth off. The
+three UART setups each took about 1.71 seconds. No firmware timeout,
+retry or blocked HCI worker was observed. Pairing was not tested.
+
+Normal reboot restored the v0.3.0 kernel and on-disk modules. The boot
+and recovery partition digests and the distribution boot file were
+unchanged. A second temporary boot automatically powered on the controller.
+A four-second scan found 24 devices and stopped. A temporary boot does
+not upgrade the installed kernel.
+
+### Optional IPA2 Bluetooth startup workaround
+
+The 8-inch LTE tablet with WCN3990 loaded firmware on the first attempt but could stall during the second power-up with a TLV timeout (-110). Repeating the download after the modem was already running also failed. In the failing state, kernel workers could hang during shutdown.
+
+The test image uses a 921600 baud UART without DMA. It supplies the same address as the tablet's bootmac utility in the device tree. The SD startup hook delays hci_uart until at least 32 seconds after boot, masks the redundant bootmac Bluetooth rule for this boot and clears the Bluetooth software block. The desktop does not start Blueman on login. This experimental image enables the Bluetooth radio on boot. The earlier images keep their normal startup sequence.
+
+Use the existing IPA2 installation on the tablet with bootmac, fdtget, fdtput, dtc and mkbootimg-osm0sis installed. Review the scripts before running them on the tablet. For a previous desktop version, remove the automatic Blueman launch from the active labwc autostart to avoid power cycling during initialization. Check for per-user overrides. Run from the project root with `ui_dir` pointing to the verified, extracted Rust artifact. Substitute the staged run directory as needed.
+
+```sh
+dir=/var/lib/clover-ipa2/52451445706-1
+sudo python3 -I kernel/bt.py "$dir/boot.img" "$dir/boot-bt2.img"
+sudo install -Dm755 "$ui_dir/clover-bt-unblock" /usr/local/sbin/clover-bt-unblock
+sudo /usr/local/sbin/clover-bt-unblock --verify
+sudo install -Dm755 kernel/bt-start.sh /etc/local.d/clover-bt.start
+sudo rc-update add local default
+```
+
+Copy only the new boot image to a private host directory and verify its SHA-256 against the script output. It contains a device-specific address and SD UUID. Do not publish it. Use temporary `fastboot boot boot-bt2.img` with the matching SD card. Retain the previous images. Booting one of the previous images bypasses the hook.
+
+After one cold start, BlueZ reported powered and pairable. The controller address matched bootmac. Both BR/EDR and LE scans produced discovery events while LTE stayed connected. No new QCA timeouts were seen. Keep Bluetooth on for this test. Turning it off and on again may reproduce the driver hang. Keyboard and mouse pairing, reconnect, suspend and repeated boot stability still need testing. Check `/run/clover-bt.log`, `bluetoothctl show` and the kernel log before relying on this configuration.
+
+## Tablet controls
+
+This is a development build on the 8-inch LTE tablet using the v0.2.0 eMMC installation and 7.4 IPA2 kernel. The user reported an always-on display, no audible playback, ineffective volume keys and no camera. The following results come from the labwc session at 150% scale. The updated programs were installed under the user's home, leaving the system programs, boot partitions and unmounted rescue card in place.
+
+- **Display.** The physical power and volume inputs exist and elogind ignores the power key. Labwc forwards XF86PowerOff on release. The Dock uses ext-idle-notify and wlr-output-power-management on DSI-1. Like the [labwc integration guide](https://labwc.github.io/integration.html), it preserves the output layout. With simulated Wayland key events, DRM DPMS went On → Off → On. A separate 30-second idle test reached Off and the next simulated power key restored On. The default of 180 seconds was restored. Test physical buttons, video idle inhibitors and touch after waking. Manual blanking uses the power key to wake. This provides neither a screen lock nor system suspend.
+- **Audio.** The sound card was present but PipeWire and WirePlumber were absent from the running session. The original UCM selected an unplugged headset microphone. The actual ALSA jack controls are Mic Jack and Headphone Jack. On a card with no speaker route, marking headphones unavailable also disabled the only duplex profile. With the revised UCM and audio services restarted, HiFi selected Headphones and Mic. A two-second mono capture at 48 kHz to /dev/null gave a nonzero meter reading, reaching roughly 5–7% with ADC1 set to 3 (+18 dB). The PCM closed afterwards. There was no controlled speech test. Simulated volume keys changed the reported sink level from 40% to 35% and back, and the visible slider followed. Audible playback remains unverified.
+- **Radios.** Each off control opened a confirmation dialog. Cancelling left Bluetooth powered, with Wi-Fi and 4G still connected. During navigation a simulated key toggled the metered preference. The original metered setting and Wi-Fi priority were restored and verified. No pairing, radio changes or data disconnect were performed. The LTE action uses pkexec with the local policy agent to stop the managed WDS session. Admin authentication and the disconnect itself are untested. The modem may remain registered. No power saving has been measured. Preserve the [WCN3990 startup precautions](#optional-ipa2-bluetooth-startup-workaround).
+- **Camera.** The live tree disables CAMSS and CCI. Both video nodes belong to Venus, and PipeWire has no camera source. The app disabled its shutter. A synthetic GStreamer frame produced the expected 2,073,600 bytes of RGB data at 960 × 720. Neither preview from a real sensor nor image quality is verified. The vendor files mention OV13855 and S5K5E8. Verify sensor IDs, supplies, MCLK, reset and CSI endpoints against [Xiaomi's board source](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/clover-o-oss/arch/arm/boot/dts/qcom/sdm660-camera-sensor-mtp.dtsi) before enabling rails. The CCI module option alone does not provide a sensor driver. The [Plus camera investigation](https://github.com/zhoulei135770/xiaomipad4plus_postmarketos_Desktop_linux/blob/main/docs/43-CAMERA-PIPELINE.md) documents a separate RAW pipeline.
+
+### Follow-up on the running tablet
+
+The launcher and quick panel both expose a power button. At 150% scale the four-column launcher and power menu fit the 800 × 1280 and 1280 × 800 layouts. Wayland keyboard input reached all four confirmation pages. Cancel returned to the menu and Escape dismissed the popover. The current trial kernel triggered the temporary-boot warning. PolicyKit checks for the active labwc process allowed the normal login1 power-off and reboot actions. Recovery and Fastboot invoke reboot-mode through pkexec with fixed arguments. The bootloader argument previously worked from an administrative terminal. No power transition was executed through the new UI.
+
+Development UI build 52570821973-1 passed 15 ARM64 tests. The archive digest, Rust source tree and Cargo.lock matched. All five programs passed their checksum and `--verify` checks on the tablet. With the updated Dock, simulated keys again changed DPMS from On to Off and back, and volume from 55% to 50% and back.
+
+With main UI build 52578883637-1 on the ISPIF trial, both cameras again saved 960 × 720 PNGs and display blanking stopped capture. Wi-Fi started powered but disconnected. The local Settings switch changed NetworkManager to disabled and the WLAN rfkill state to 0. Switching back restored 1 and scanning. Connecting a saved profile from Settings returned HTTP 200 over HTTPS bound to wlan0. Disconnecting through Settings restored the initial state. IPA returned to automatic power management, and clover-lte check reported IPA 2.6L and QMAP. This check does not exercise a SIM data session.
+
+The volume overlay showed the active headphone route and the change from 55% to 50% and back. The output mute key toggled the displayed and reported state. With the Settings input mute button enabled, a two-second mono capture meter read 0%. Unmuting restored about 7%. Both samples went directly to /dev/null. The capture PCM closed after use. A forced Settings exit previously left a Pulse subscription. The new child process exits on both page changes and parent termination.
+
+Two seconds of digital silence through aplay and PipeWire put the hardware playback PCM into RUNNING at 48 kHz, stereo, S24_LE. The active sink was Headphones. This checks transport only. It cannot establish that either an earphone or the internal speakers produce sound.
+
+A synthetic PipeWire source on the tablet supplied 640 × 480 color bars at 12 fps. The GTK preview displayed the pattern and the shutter saved a 960 × 720 PNG with mode 0600 under a temporary Pictures directory. Removing the source disabled capture. Blanking DSI-1 or minimizing the window stopped the camera reader. Restoring the window required a deliberate retry. A forced camera exit also stopped the reader. The stock kernel still exposes no physical camera source.
+
+The test build lives under the user's home. Before switching to a future system package, compare the overrides in `~/.config/labwc`, the PipeWire drop-in, the user UCM tree and the wrappers in `~/.local/bin` with the system versions. Save any personal edits and retire only the test overrides, otherwise these can mask a system upgrade. The updated startup sequence still needs a real reboot test.
+
+### Touch launcher
+
+On the tablet at 150% scale, the old four-column launcher compressed its tiles to about 44 logical pixels wide. It truncated Firefox and OpenCode and left most of the fixed-height scroller empty. The revised launcher showed all seven entries with full names, a single near-white surface and 56-pixel icons in both 800 × 1280 and 1280 × 800 logical layouts. Tab produced a blue focus outline and Escape dismissed the menu. A Rust test checks the narrower fallback layouts. Physical touch accuracy remains a separate user check.
+
+### Experimental camera controllers
+
+The manual `test_camera_bus` option enables the CCI module and adds [the two controllers](../kernel/clover-camera-bus.dtsi) only to the LTE tree. [Xiaomi's CSID nodes](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/clover-o-oss/arch/arm/boot/dts/qcom/sdm660-camera.dtsi) reference PM660 L1 and PM660L L1. These match the existing panel supplies on this board. [Xiaomi's CCI pin groups](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/clover-o-oss/arch/arm/boot/dts/qcom/sdm660-pinctrl.dtsi) agree with the shared upstream configuration on GPIOs 36–39. The experiment leaves regulator constraints unchanged and both CCI buses empty. It provides no sensor power sequence, clocks or capture driver.
+
+The initial controller-only checks covered the model, both receiver supply phandles, empty CCI buses and both amplifier references when selected. The later sensor experiment below booted both controllers. A raw CAMSS receiver node alone does not demonstrate a functioning camera.
+
+### LTE camera sensors
+
+The separate `test_camera_sensors` option also enables CCI. It builds the [sensor drivers](../kernel/camera/README.md) and the [LTE board wiring](../kernel/clover-camera-sensors.dtsi) in GitHub Actions. The tablet's vendor configuration identifies a rear OV13855 on CCI0 at 0x36 and a front S5K5E8 on CCI1 at 0x18 (7-bit addresses). The external clocks are 24 MHz. The expected IDs are 0xd855 and 0x5e80. The configuration alone does not establish that the sensors reply. Focus motor and calibration EEPROM support are outside this experiment.
+
+The main tree connects PHY0 and PHY2. CAMSS can wait for all referenced subdevices before exposing the capture graph. For isolation, the same run supplies separate front-only and rear-only trees under `clover-camera-trees-<run>-<attempt>`. Keep the kernel image and all modules from the same commit, run and attempt. [Community Plus notes](https://github.com/zhoulei135770/xiaomipad4plus_postmarketos_Desktop_linux/blob/main/docs/CAMERA-FINDINGS.md) provide additional background on the voltage switches and RAW10 testing. Board differences require independent checks on the LTE tablet.
+
+Actions kernel build produced matching CCI, CAMSS, OV13855, S5K5E8 and TAS2557 modules. The diagnostic trees include both cameras and both amplifiers. The optional `trees_only` job supplies no kernel. Before using its DTB, verify the Actions artifact digests, internal checksums and pinned kernel revision. Compare the original LTE DTB against the release artifact and the camera-only DTB against the camera kernel artifact. Both comparisons were byte-identical here. The kernel configuration matched apart from the run-dependent LOCALVERSION. These checks do not verify physical hardware.
+
+For a temporary trial on a v0.2.0 or v0.3.0 eMMC installation, run `stage.py --ram-trial` unprivileged in an empty temporary directory with the authenticated kernel ZIP, its GitHub SHA-256, run-attempt tag and the compressed ramdisk from the matching release's `boot-ipa2.img`. It checks the root UUID, ramdisk digest and installed module directory, replaces early boot modules and mounts the complete matching module set from RAM at switch-root. Apply the existing device-local Bluetooth adjustment in private storage. Use only Fastboot temporary boot. Check the release and tmpfs mount before trusting any probe results. A normal reboot restores the installed kernel and module view.
+
+The combined image booted over Fastboot. The exact kernel release and tmpfs module mount were verified. Both chip ID checks passed. The live graph exposed both sensor subdevices and six capture nodes. Both libcamera and WirePlumber enumerated front and back. With the original two power domains, STREAMON failed with EBUSY even after stopping WirePlumber. The kernel reported that camss_top_ahb_clk was stuck off. Appending CAMSS_TOP after both VFE domains cleared the clock error. Both sessions then started but timed out without frames. A third diagnostic tree sets the shared CSIPHY clock source to 200 MHz. The only changes in each successive combined tree were the power domains and then the clock assignment. Early udev aliases were also regenerated against the boot subset to avoid missing-module messages before switch-root.
+
+The 200 MHz tree also booted with the expected assignment in the live device tree. Both sensors entered capture but timed out without a completed frame. The live graph had a direct CSID → VFE link. The pinned driver defines ISPIF resources for SDM660 but excludes it from the allocation condition. The [ISPIF experiment](../kernel/camera/camss-660.patch) inserts the missing stage and accounts for both ISPIF reset and active VFE users of each power domain.
+
+ISPIF build 52568283150-1 passed the Actions build and archive checks. The combined device tree matched the previous 200 MHz trial byte for byte. On the tablet all 804 module version strings matched the new kernel. Preserve the original tar archive when transferring via macOS. A case-insensitive volume merges the two xt_TCPMSS and xt_tcpmss filenames. The temporary image was assembled on Linux with separate early and trial module indexes and verified after transfer.
+
+Fastboot loaded the ISPIF trial without writing boot. The live media graph linked CSID to ISPIF to VFE. The front camera completed three frames at 640 × 480. The rear camera timed out at 640 × 480, 960 × 720, 1280 × 960 and 1920 × 1080, but completed three frames at both 2112 × 1568 and 4208 × 3120. Select by firmware path because the camera order changed across boots. The direct GStreamer libcamera source negotiated 2112 × 1568 for the rear and 960 × 720 for the front. Both produced ten RGB preview frames at 960 × 720. The equivalent PipeWire requests failed negotiation.
+
+UI build 52578360263-1 passed 16 tests. On the tablet the GTK application captured rear, front, then rear again. Each file had a PNG signature, 960 × 720 dimensions and mode 0600. The temporary files were deleted on device. Blanking the panel stopped the reader and waking it did not restart capture. Colour, orientation and sustained operation still need review.
+
+### Experimental speaker routing
+
+The manual IPA2 workflow's optional `test_speakers` input appends [the D9 fragment](../kernel/clover-speakers.dtsi) only to the LTE board. The default is off. The two I²C addresses and reset lines come from [Xiaomi clover-o-oss](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/clover-o-oss/arch/arm/boot/dts/qcom/sdm660-mtp.dtsi). The [vendor driver](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/clover-o-oss/sound/soc/codecs/tas2557/tas2557-regmap.c) selects a separate image for D9P. This device already exposes the non-D9P file through msm-firmware-loader. Do not package the vendor blobs. The primary MI2S link is based on the [SDM660 community kernel](https://github.com/sdm660-mainline/linux/blob/36d4d5d5474c8c87fae54d06e3bfd12f0841d032/arch/arm64/boot/dts/qcom/sdm660-xiaomi-jasmine.dts) and [Plus speaker experiments, section 7](https://github.com/zhoulei135770/xiaomipad4plus_postmarketos_Desktop_linux/blob/main/docs/20-SPEAKER-TOUCH-DESKTOP.md).
+
+Preprocessing the pinned LTE DTS with the fragment and compiling with dtc succeeded. The board model, firmware names, stereo channel indices and codec phandles matched. The speaker UCM route is conditional on both mixer controls. Only the parser was tested with simulated control matches. For a temporary boot, verify both TAS2557 probes, independent ALSA names, firmware loading and PLL lock before low-volume playback. Check left and right separately, headset insertion and fallback, and re-test the internal mic. Keep the verified original boot available. Do not promote this experiment to a release on the strength of the DT compile alone.
+
+The signed-in host downloaded the v0.2.0 IPA2 release image and verified its digest, kernel release and root UUID. The rebuilt unmodified DTB was byte-identical to the appended release DTB. A speaker-only test image and a baseline image were prepared with the existing device-local Bluetooth adjustment. Unpacking verified identical kernel bytes, ramdisk and matching boot arguments between variants. Both files remain private, outside the repository. Neither was booted or flashed.
+
+The combined camera and speaker trial registered two PG2.1 amplifiers at 0x4c and 0x4e. Each loaded the D9 firmware. The card selected the built-in speaker and microphone profile without a headset. The user heard no output during S24_LE PipeWire tests even when ALSA showed RUNNING. During a direct 48 kHz S16_LE playback with both gains at 11, both chips logged PLL lock and successful power-up. The user heard the sound. With the [speaker-only WirePlumber rule](../desktop/51-clover-speaker.conf) and the same gains, the hardware PCM ran at S16_LE, 48 kHz, stereo and the user confirmed normal sound through the default desktop sink. Independent channel separation, headset switching and long playback still require testing. The installed boot image is unchanged.
+
+## v0.3.0 internal boot
+
+The v0.3.0 candidate passed both Fastboot trial boot and a normal reboot initiated from the installed power menu. Both loaded the new userdata filesystem, the 52578878304-1 kernel and its on-disk modules. The system Clover UI executable ran in the local session. The root filesystem had about 47 GiB free after migration.
+
+- Both boots produced front and rear 960 × 720 PNGs in a private temporary directory. The files were removed. Panel blanking stopped the reader and waking left it stopped. Image quality and orientation were not assessed.
+- The default sink was the internal speaker. A silent playback stream drove S16_LE stereo at 48 kHz. Microphone levels were nonzero over 32,000 samples per test without saving audio. Audible confirmation came from the earlier speaker trial.
+- A saved Wi-Fi profile connected on both boots. The first HTTPS attempt timed out. Reconnecting and waiting for networking to settle returned 200. HTTPS bound to clover4g returned 200 on each boot, then mobile data was disconnected. Bluetooth was powered. The controller was not power-cycled or paired.
+- The first start needed a clock correction. The distribution offset mechanism retained the corrected time across normal reboot. TinyDM retried labwc while DRM was busy. The desktop became usable around 40 seconds after boot. Investigate DRM ownership at startup before changing the session. No kernel oops or modem crash was observed in the final boot checks.
+- Both special reboot destinations worked through reboot-mode in the administrator terminal. The graphical authentication path, a full shutdown followed by cold boot and suspend remain unverified.
+
+## v0.3.1 internal boot
+
+The 8-inch LTE tablet booted the candidate from internal userdata, initially with Fastboot and then from eMMC after a normal reboot. The kernel was 7.4.0-clover-ipa2-52702957089-1 on both boots. The full boot partition matched the expected bytes before and after reboot. The session was ready about 39 seconds after kernel start. An earlier Firefox launch during the compositor retry had no Wayland display. Tests below ran once the desktop was ready.
+
+- Settings turned Bluetooth off with confirmation and on directly on each boot. BlueZ reported Powered changing from yes to no to yes. Discovery found four devices during the trial and six after reboot. Closing Settings stopped discovery. The kernel reported two successful QCA initializations per boot with no timeout, blocked task or oops. No pairing was attempted.
+- The installed Clover Firefox launcher opened local muted H.264 videos in disposable profiles. On ordinary boot the RDD decoder reported hardware decoding. V4L2 and Firefox each returned 360 frames for 720p and 240 for 1080p. The Venus interrupt count rose from 5 to 706 to 1242 and runtime power returned to suspended. The trial also returned all 240 frames at 1080p. These are decoder counts. Display drops, other codecs and sustained streaming were not measured.
+- Each camera delivered three frames on each boot without saving images. A direct 960 × 720 rear request timed out during the trial as previously observed. Using the app's input modes worked on both boots (2112 × 1568 rear, 960 × 720 front). A silent stream drove the internal speaker at S16_LE, stereo, 48 kHz. Audible confirmation dates from earlier testing.

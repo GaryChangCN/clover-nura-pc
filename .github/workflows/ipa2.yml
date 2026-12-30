@@ -1,0 +1,69 @@
+name: Mi Pad 4 LTE experimental IPA v2
+on:
+  workflow_dispatch:
+    inputs:
+      trees_only:
+        description: "LTE diagnostic DTBs only, including a reference tree for byte comparison"
+        type: boolean
+        default: false
+      test_speakers:
+        description: "8-inch LTE only · experimental dual TAS2557 routing"
+        type: boolean
+        default: false
+      test_camera_bus:
+        description: "8-inch LTE only · CAMSS and CCI controllers, no sensor power sequence"
+        type: boolean
+        default: false
+      test_camera_sensors:
+        description: "8-inch LTE only · include CAMSS, CCI, OV13855 and S5K5E8"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: sdm660-mainline/linux
+          ref: 36d4d5d5474c8c87fae54d06e3bfd12f0841d032
+          path: linux
+          persist-credentials: false
+      - name: Prepare ARM64 toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential clang lld llvm bc bison flex libssl-dev libelf-dev kmod zstd device-tree-compiler
+      - name: Compile 8-inch LTE kernel, device tree and modules
+        env:
+          CLOVER_TREES_ONLY: ${{ inputs.trees_only }}
+          CLOVER_TEST_SPEAKERS: ${{ inputs.test_speakers }}
+          CLOVER_TEST_CAMERA_BUS: ${{ inputs.test_camera_bus }}
+          CLOVER_TEST_CAMERA_SENSORS: ${{ inputs.test_camera_sensors }}
+        run: bash kernel/build.sh
+      - uses: actions/upload-artifact@v4
+        if: inputs.test_camera_sensors
+        with:
+          name: clover-camera-trees-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/camera-trees/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: inputs.trees_only
+        with:
+          name: cloverlte-diagnostic-trees-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.trees_only }}
+        with:
+          name: cloverlte-ipa2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3

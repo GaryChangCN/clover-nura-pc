@@ -1,0 +1,74 @@
+name: Mi Pad 4 LTE desktop
+on:
+  workflow_dispatch:
+    inputs:
+      ui_run:
+        description: "Clover UI workflow RUN_ID-ATTEMPT"
+        type: string
+        required: true
+      ipa_run:
+        description: "IPA2 workflow RUN_ID-ATTEMPT (empty for distribution kernel only)"
+        type: string
+        required: false
+      draft_version:
+        description: "Optional draft prerelease tag with a matching CHANGELOG entry"
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    env:
+      UI_RUN: ${{ inputs.ui_run }}
+      IPA_RUN: ${{ inputs.ipa_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test IPA startup and power policy restoration
+        run: sh scripts/test-ipa-boot.sh
+      - name: Verify Clover UI, OpenCode, pinned font and optional IPA2 kernel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/fetch-ui.sh
+          bash scripts/fetch-inputs.sh
+      - name: Prepare ARM64 runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y kmod e2fsprogs parted zstd openssl device-tree-compiler
+          sudo modprobe loop || test -e /dev/loop-control
+          sudo losetup -f
+      - name: Assemble and check cloverlte images
+        run: bash scripts/image.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloverlte-desktop-${{ github.run_number }}-${{ github.run_attempt }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+  draft:
+    needs: desktop
+    if: inputs.draft_version != '' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloverlte-desktop-${{ github.run_number }}-${{ github.run_attempt }}
+          path: dist
+      - name: Verify files and save an unpublished release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.draft_version }}
+        run: bash scripts/draft.sh

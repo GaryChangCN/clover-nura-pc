@@ -1,0 +1,25 @@
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+index 11c3025..4900118 100644
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -513,0 +514,6 @@ config VIDEO_OV13858
++config VIDEO_OV13855
++	tristate "OmniVision OV13855 sensor support"
++	help
++	  This is a Video4Linux2 sensor driver for the OmniVision
++	  OV13855 camera sensor.
++
+@@ -854,0 +861,5 @@ config VIDEO_S5K5BAF
++config VIDEO_S5K5E8
++	tristate "Samsung S5K5E8 sensor support"
++	help
++	  Support for the Samsung S5K5E8 5MP camera sensor.
++
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+index 59e31af..843c50c 100644
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -100,0 +101 @@ obj-$(CONFIG_VIDEO_OV13858) += ov13858.o
++obj-$(CONFIG_VIDEO_OV13855) += ov13855.o
+@@ -137,0 +139 @@ obj-$(CONFIG_VIDEO_S5K5BAF) += s5k5baf.o
++obj-$(CONFIG_VIDEO_S5K5E8) += s5k5e8.o

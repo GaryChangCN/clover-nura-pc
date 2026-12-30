@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<labwc_config>
+  <touch deviceName="generic ft5x06 (3b)" mapToOutput="DSI-1" mouseEmulation="no" />
+  <libinput>
+    <device category="generic ft5x06 (3b)">
+      <calibrationMatrix>1 0 0 0 1 0</calibrationMatrix>
+    </device>
+  </libinput>
+  <keyboard>
+    <default />
+    <keybind key="XF86PowerOff" onRelease="yes" allowWhenLocked="yes" overrideInhibition="yes"><action name="Execute" command="/usr/local/bin/clover-dock power" /></keybind>
+    <keybind key="XF86AudioRaiseVolume" allowWhenLocked="yes"><action name="Execute" command="/usr/local/bin/clover-dock volume up" /></keybind>
+    <keybind key="XF86AudioLowerVolume" allowWhenLocked="yes"><action name="Execute" command="/usr/local/bin/clover-dock volume down" /></keybind>
+    <keybind key="XF86AudioMute" onRelease="yes"><action name="Execute" command="/usr/local/bin/clover-dock volume mute" /></keybind>
+    <keybind key="XF86AudioMicMute" onRelease="yes"><action name="Execute" command="/usr/local/bin/clover-dock volume mic" /></keybind>
+    <keybind key="C-space"><action name="Execute" command="/usr/local/bin/clover-ime toggle" /></keybind>
+    <keybind key="W-Return"><action name="Execute" command="/usr/bin/alacritty" /></keybind>
+    <keybind key="W-S-Return"><action name="Execute" command="/usr/bin/foot" /></keybind>
+    <keybind key="W-e"><action name="Execute" command="pcmanfm-qt" /></keybind>
+    <keybind key="W-b"><action name="Execute" command="/usr/local/bin/clover-settings bluetooth" /></keybind>
+    <keybind key="W-i"><action name="Execute" command="/usr/local/bin/clover-settings" /></keybind>
+    <keybind key="W-w"><action name="Execute" command="/usr/local/bin/clover-firefox" /></keybind>
+    <keybind key="W-n"><action name="Execute" command="/usr/local/bin/clover-settings network" /></keybind>
+    <keybind key="W-k"><action name="Execute" command="/usr/local/bin/clover-keyboard"/></keybind>
+    <keybind key="W-r"><action name="Execute" command="/usr/local/bin/clover-rotate" /></keybind>
+  </keyboard>
+  <mouse><default /></mouse>
+</labwc_config>

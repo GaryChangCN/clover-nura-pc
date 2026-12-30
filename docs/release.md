@@ -1,0 +1,113 @@
+# 构建、试用与发布
+
+## 启动安全
+
+即使根分区在 microSD 上，系统仍然可以访问 eMMC。曾有一次安装 iio-sensor-proxy 时，软件包触发了重建 initramfs，随后 boot-deploy 向内置 boot 写入了发行版镜像。即使使用 `fastboot boot` 临时引导，这条自动写入路径也可能存在。
+
+**在现有设备执行任何 apk 安装、删除、升级或 mkinitfs 操作之前**，先保留原设备 boot、recovery、分区表、校准和需要的用户数据备份，验证镜像长度与 SHA-256。以下只读检查适用于本项目的 boot-deploy 版本。
+
+```sh
+(
+  set -e
+  findmnt -no SOURCE,FSTYPE /
+  lsblk -o NAME,SIZE,TYPE,PARTLABEL,MOUNTPOINTS
+  . /usr/share/boot-deploy/boot-deploy-functions.sh
+  source_deviceinfo
+  source_boot_deploy_config
+  printf 'flash_kernel_on_update=%s\n' "$deviceinfo_flash_kernel_on_update"
+  test "$deviceinfo_flash_kernel_on_update" = false
+)
+```
+
+值不是 `false`、路径缺失或运行失败时停止包操作。新镜像在 `/etc/deviceinfo` 添加 `deviceinfo_flash_kernel_on_update="false"` 并验证加载结果。旧系统必须另行处理。此检查针对当前部署脚本，不是物理写保护。需要更新的启动文件只在隔离环境生成。
+
+若内置 boot 已经改变，不能假设重启会回到 Android。先确认原机备份和已验证的临时引导方案。不要硬编码 mmcblk 编号，Linux 与 recovery 的枚举可能不同。
+
+## RC2 内置安装记录
+
+8 英寸 LTE 样机使用 RC2 构建 及本机生成的 IPA2 蓝牙启动镜像。RC1 救援卡在迁移前完成两次冷启动，分别验证了移动数据和蓝牙控制器。安装前已验证原 boot、TWRP 及卡的启动文件。
+
+1. 核对两块存储的硬件标识、GPT 分区名称和范围。RC1 和 RC2 使用不同的根分区 UUID。不得依赖 Linux 和 TWRP 之间的块设备编号一致。
+2. 在救援卡上运行时，单独将 RC2 分区镜像写入未挂载的 userdata，清缓存后核对完整镜像，离线检查并扩展 ext4。为本机设置用户凭据和单独的 SSH 主机密钥。
+3. 暂时保留原 boot，用 Fastboot 临时启动 RC2，检查根分区、桌面、基带及实际联网。验证通过才更新内置 boot，并逐字节读回。未改动 GPT、引导程序、recovery、system、vendor 或固件分区。
+4. 普通重启后无需发送启动镜像，根文件系统来自 eMMC，约 44.7 GiB 可用。桌面、蓝牙控制器、Wi-Fi 扫描、SIM 数据和 HTTPS 可用。运行超过 110 秒无基带崩溃。复核 boot 和 recovery 通过。
+
+**userdata 中的 Android 应用和数据已清除。** Linux 根分区未加密，桌面自动登录。原 boot 备份无法还原 Android 用户数据。需要救援时优先用 Fastboot 临时引导配套 RC1 卡。切勿在 TWRP 中格式化 data。安装后尚未验证拔卡断电冷启动或回刷原系统。
+
+## 一个版本的构建顺序
+
+公开仓库使用三套手动工作流，无需添加个人访问令牌。要复现 v0.3.1 的硬件功能，在 IPA2 工作流中关闭 `trees_only`，开启 `test_speakers`、`test_camera_bus` 和 `test_camera_sensors`。Rust 与 IPA2 可分别运行，两者成功后再组装桌面镜像。旧版记录中的运行号不能用于本仓库。
+
+1. 整理一批功能，更新 [CHANGELOG](../CHANGELOG.md)。记录上一次已验证的环境，未验证项单列。每次推送不触发构建。
+2. 需要 LTE 时，优先复用同仓库、主分支、人工触发且成功的 [IPA2 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ipa2.yml) 产物。产物过期或修改内核时，先重新运行该工作流。记录 `RUN_ID-ATTEMPT`，例如运行号 12345 的第二次尝试写作 `12345-2`。
+3. 手动运行 [Rust UI 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ui.yml)。编译和单元测试成功后记录 `RUN_ID-ATTEMPT`。同一份产物包含 clover-ui、clover-rotate、clover-wallpaper、clover-lte 和 clover-bt-unblock。四个辅助程序独立运行，不链接 GTK。二进制不包含个人配置。测试用的 layer-shell 库仅供开发机临时验证，镜像通过 apk 安装系统库。
+4. 在 [桌面工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/build.yml) 的 main 分支选择 Run workflow。将上一步的编号填入必填项 `ui_run`。`ipa_run` 留空只生成发行版内核，填写后还会生成同一根分区可用的 IPA2 引导镜像。只需要 Actions 产物时将 `draft_version` 留空。
+5. 创建双内核候选草稿时，将 `draft_version` 设为与 CHANGELOG 二级标题完全相同的标签，例如 `v0.1.0-rc.1`。工作流验证文件与源码提交后生成 **Draft + Pre-release**，不会自动公开。Actions 的普通产物保留三天，草稿附件单独保存。
+6. 新一批优化使用新候选编号，不覆盖上一版的下载文件。实机复测完成后补上实测记录、已知问题和回退方式，经维护者确认再发布。公开前逐项检查许可证、内核对应源码、补丁、构建配置与第三方组件再分发条件。
+
+构建在 GitHub ARM64 执行器上运行。脚本固定 pmbootstrap、pmaports、字体、雾凇输入和 OpenCode 版本。发行版仍从滚动仓库取二进制包。保留每次实际产出的校验值和版本清单，不能保证未来同一提交的二进制逐位相同。
+
+### 终端工具的版本与验证
+
+curl、Git 和 OpenSSH 客户端随 apk 安装，实际版本见 `packages.txt`。OpenCode 单独安装到 `/usr/local/bin/opencode`，许可证位于 `/usr/share/licenses/opencode/LICENSE`。更新时核对[官方发布附件](https://github.com/anomalyco/opencode/releases)，在 [fetch-inputs.sh](../scripts/fetch-inputs.sh) 同时更新版本、ARM64 musl 压缩包、解压后程序和对应许可证的 SHA-256。三项校验均通过后才进入镜像组装，摘要写入 `build.txt`。组装阶段检查文件与输入一致，并用镜像内的 musl 加载器解析依赖。
+
+在新镜像上用普通用户运行 `curl --version`、`git --version`、`ssh -V`、`opencode --version`，再到空目录启动 `opencode --standalone`，检查输入提示并退出。不要在发布镜像中登录或保存 API 密钥。
+
+## 干净 microSD 验收
+
+- 校验同一份附件中的所有文件。在 macOS 下载目录可运行 `shasum -a 256 -c SHA256SUMS`。容量有限时只在主机保留临时引导所需的小文件，将大文件下载到有空间的测试介质，逐项比对已核实的清单。
+- 使用另一张已确认可清空的卡。把解压后的 ext4 镜像写入目标分区，核实卷标与 UUID。现有开发卡保持不动。不要同时挂接相同 UUID 的根分区。
+- 镜像保留 TinyDM 本地自动登录，锁定 `user` 的默认密码，禁用 SSH 密码登录。首次启动前在可信环境离线设置用户专属密码和 SSH **公钥**。用户目录内 `.ssh` 为 0700，`authorized_keys` 为 0600。不要上传配置过个人账户的镜像。
+- 仅通过解锁后的原厂引导程序临时引导，例如 `fastboot -s SERIAL boot boot.img`。测试 LTE 时使用同批次 `boot-ipa2.img`。不提供自动写入 eMMC 的命令。
+- 检查内核、根分区、模块、USB、显示、触控、键盘、Wi-Fi 和 4G。用四个方向检查旋转、锁定和触摸，测试 Firefox、雾凇和键鼠。复核 boot、recovery 散列，确认可以独立恢复和再次冷启动。
+- 通用 IPA2 引导不包含设备蓝牙地址。首次测试前查阅[蓝牙启动限制](bring-up.md#optional-ipa2-bluetooth-startup-workaround)。需要专用镜像时用本版 `boot-ipa2.img` 作为 `kernel/bt.py` 输入，在对应设备本地生成；旧版示例中的目录名不适用于新卡。禁止公开该镜像。
+- 桌面迭代先校验独立构建的程序与源码树，保留旧程序、用户配置和词库。旧版拨号进程必须先用同一版工具断开。网络切换遵循[本机测试授权](../AGENTS.md#实机与发布边界)。根文件系统镜像用于干净安装，不能直接覆盖日常系统进行增量升级。
+
+## 基带启动记录
+
+RC1 第一次从 TWRP 经 Fastboot 启动时，内核在第 19 秒收到基带运行事件，第 35 秒记录了 `Task starvation: cfcm`，随后出现 IPA 清理超时和两次 `ipa_bam.c` 断言。第二次使用同一个引导文件，接口正常出现。两次都在约第 33 秒加载蓝牙，失败那次在蓝牙初始化前就缺少正常的 Wi-Fi QMI 响应。日志无法单独证明触发条件。
+
+内核中，[基带启动事件](https://github.com/sdm660-mainline/linux/blob/36d4d5d5474c8c87fae54d06e3bfd12f0841d032/drivers/net/ipa/ipa_modem.c)和 [IPA 完成 QMI 握手](https://github.com/sdm660-mainline/linux/blob/36d4d5d5474c8c87fae54d06e3bfd12f0841d032/drivers/net/ipa/ipa_qmi.c)是两个不同阶段。仅有启动事件不能证明数据接口就绪。
+
+`clover-ipa-boot` 仅在 8 英寸 LTE 和 IPA 2.6L 上生效。它在 `rmtfs` 启动前临时阻止 IPA 自动挂起，后台每秒检查一次 `rmnet_ipa0` 和 `wlan0`。连续三次就绪或等待 25 秒后恢复原有的自动省电。已有数据接口或已禁用自动挂起时不改动策略。没有常驻进程，不发起数据连接。RC1 草稿不含该脚本。
+
+在同一张 RC1 卡上单独安装脚本后，两条路径均通过实机测试。下表为开机后的秒数。
+
+| 启动路径 | 暂停自动省电 | 基带运行 | 恢复省电 | SIM 联网 |
+| --- | ---: | ---: | ---: | --- |
+| TWRP → Fastboot → Linux | 14.55 | 16.36 | 23.58 | 未拨号观察 110 秒无崩溃，再连接 HTTPS 成功 |
+| Linux → Fastboot → Linux | 14.93 | 16.74 | 22.96 | 桌面启动期间拨号，HTTPS 成功 |
+
+测试保留了已初始化的文件系统和校准后的时钟。未重刷空白卡，未验证彻底断电后的冷启动。未打补丁时也有成功启动记录，因此暂按启动时序问题的缓解措施处理。
+
+复测时查看 `/run/clover-ipa-boot.log` 和 `/sys/bus/platform/devices/147c0000.ipa/power/control`。确认恢复 `auto`，在未拨号状态下观察至少 100 秒，检查基带是否重启以及接口是否消失。随后在[已授权的开发平板](../AGENTS.md#实机与发布边界)测试实际移动数据。不要仅凭 `remoteproc` 的 `running` 状态判断 4G 可用。
+
+## v0.2.0 构建与维护
+
+桌面构建 52527592017-1 使用 Rust 构建 52527415774-1 和 IPA2 内核 52451445706-1。版本说明和实机验收记录在主分支补充。发布时保留全部 8 个通用附件及其摘要，设备地址仅加入本地的引导文件。
+
+样机从 v0.2.0-rc.1 迁移时，使用原有救援卡临时启动并停止桌面。仅临时转存用户目录、凭据、SSH 身份、蓝牙和网络状态。新系统写入前逐项核对，写入后再次校验。原救援卡保留的是更早的 v0.1.0-rc.2 根分区，不含 v0.2.0-rc.1 的完整副本。切换 boot 前务必确认根分区 UUID 匹配。
+
+安装程序每写 32 MiB 同步一次，直接读回完整镜像核对 SHA-256，确认一致后才扩容和迁回文件。旧文件系统曾有一条待清理的孤立 inode。即使用 ro,noload 挂载，内核也执行了清理。需要严格保持源数据不变时应对离线源设备启用块级只读并验证。校验值发生变化时先停止、核对内核日志和文件系统，再比对迁移条目。
+
+后续日常修改先在分支中测试。更新 Rust 代码需重新构建 UI。制作新镜像时检查 IPA2 产物是否过期。桌面和内核更新均需核对实际生效的 boot-deploy 设置。重启后可在「设置 → 移动数据」手动连接 4G。
+
+两次启动均从内置 userdata 挂载根文件系统。第一次由 Fastboot 临时启动，超过 110 秒后检查桌面、蓝牙、4G 和内核日志，随后更新内置 boot 并逐字节读回。第二次普通重启没有发送引导文件，超过 110 秒后再次核实 boot、TWRP 和系统版本。两轮均通过 clover4g 访问 HTTPS，返回 200。救援卡保持插入且未挂载。仍需验证拔卡冷启动、蓝牙键鼠实际使用、休眠与唤醒。
+
+## v0.3.0 构建与维护
+
+桌面镜像 52583276682-1 使用 Rust 52578883637-1 和 IPA2 52578878304-1。内核构建启用了双扬声器、摄像头总线和双摄选项。八个通用附件在草稿和正式版之间的大小及 SHA-256 完全一致。
+
+样机由 v0.2.0 迁移。TWRP 启动时自动挂载了 userdata 和救援卡。卸载后先设置块设备只读，再复核两块介质的硬件标识、UUID、分区名、原 boot、TWRP 和两端 GPT。救援卡未作为写入目标。备份包括旧根分区的 ext4 元数据和已用块，另存了用户与系统配置。旧根分区副本在 Mac 通过只读文件系统检查，关键文件与迁移归档一致。回退时须把旧根分区与对应的原 boot 成对恢复，不能只换 boot。回退副本包含私人数据，必须留在受保护的本地目录。
+
+只对卸载的 userdata 写入新版，按 32 MiB 分段同步。清缓存后完整读回 3395 MiB 并核对摘要。因恢复环境时间偏早，扩容前文件系统检查修正了时间戳，再扩容并复检。迁回用户文件、登录和网络配置，保留新版的服务账户。旧版试用入口保存在平板的 /var/backups/clover-v020-trial 下，避免覆盖系统程序。重新检查 boot-deploy 的禁止自动写入设置。
+
+先用本机专用引导临时启动，确认桌面、网络、相机和音频后才写入 boot。完整 64 MiB 读回与预期一致。从电源菜单正常重启，未再次发送引导文件。复核内核、挂载源、root UUID、boot、TWRP 和两端 GPT。两轮都在开机 110 秒后通过 SIM 访问 HTTPS。实测及限制见[硬件记录](bring-up.md#v030-internal-boot)。
+
+## v0.3.1 构建与维护
+
+桌面镜像 52708558744-1 使用 Rust 52703359800-1 和 IPA2 52702957089-1。公开仓库中的 v0.3.1 标签是源码快照。旧构建编号仅用于核对原始清单，不能在新仓库中复用。内置验收沿用候选版的八个通用附件，本机蓝牙引导单独保管。
+
+样机从 v0.3.0 迁移。在 TWRP 中卸载旧根分区后，备份 ext4 元数据和已用块，另存用户资料与系统配置。原分区与副本只读检查均报告 15 条孤立 inode 记录。保留原件，在另一份副本上修复并通过只读复检。回退须同时恢复旧根分区和配套 boot，使用前校验本机备份。
+
+写入 userdata 后，在扩容前完整读回并校验 3395 MiB 根镜像。恢复个人资料、账户登录、SSH、蓝牙和网络配置，迁移清单中 5415 个文件摘要均匹配。确认禁止自动刷写 boot 的配置生效。临时引导通过验收后才写入本机专用 boot，完整读回 64 MiB 并逐字节比较。正常重启后重新检查根 UUID、内核和模块、boot、TWRP、两端 GPT 及救援卡状态。详见[实机记录](bring-up.md#v031-internal-boot)。

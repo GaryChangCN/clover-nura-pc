@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Experimental, only for the 8-inch LTE D9. No D9P firmware or IRQ guesses.
+// Xiaomi's clover-o-oss sdm660-mtp.dtsi describes both addresses and resets.
+// The upstream driver represents the two sides as separate components.
+&blsp_i2c6 {
+	status = "okay";
+
+	clover_left: audio-codec@4c {
+		compatible = "ti,tas2557";
+		reg = <0x4c>;
+		#sound-dai-cells = <0>;
+		reset-gpios = <&tlmm 80 GPIO_ACTIVE_LOW>;
+		ti,channel = <0>;
+		sound-name-prefix = "Left";
+		firmware-name = "tas2557s_uCDSP.bin";
+	};
+
+	clover_right: audio-codec@4e {
+		compatible = "ti,tas2557";
+		reg = <0x4e>;
+		#sound-dai-cells = <0>;
+		reset-gpios = <&tlmm 48 GPIO_ACTIVE_LOW>;
+		ti,channel = <1>;
+		sound-name-prefix = "Right";
+		firmware-name = "tas2557s_uCDSP.bin";
+	};
+};
+
+&tlmm {
+	clover_pri_active: clover-pri-mi2s-state {
+		clock-data-pins {
+			pins = "gpio12", "gpio14", "gpio15";
+			function = "pri_mi2s";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		word-select-pins {
+			pins = "gpio13";
+			function = "pri_mi2s_ws";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+};
+
+&q6afedai {
+	dai@10 {
+		reg = <PRIMARY_MI2S_RX>;
+		qcom,sd-lines = <0>;
+	};
+};
+
+&sound {
+	pinctrl-0 = <&cdc_pdm_default>, <&cdc_dmic_default>, <&clover_pri_active>;
+
+	pri-mi2s-dai-link {
+		link-name = "Primary MI2S Playback";
+		cpu {
+			sound-dai = <&q6afedai PRIMARY_MI2S_RX>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+		codec {
+			sound-dai = <&clover_left>, <&clover_right>;
+		};
+	};
+};

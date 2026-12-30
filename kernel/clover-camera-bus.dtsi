@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Receiver and control buses only. Leave the sensor rails, MCLK and reset alone.
+// clover-o-oss sdm660-camera.dtsi wires CSID to PM660 L1 and PM660L L1.
+&camss {
+	// SDM660 attaches VFE domains by index and the shared domain last.
+	// CCI may already be suspended when the PHY enables top_ahb.
+	power-domains = <&mmcc CAMSS_VFE0_GDSC>,
+			<&mmcc CAMSS_VFE1_GDSC>,
+			<&mmcc CAMSS_TOP_GDSC>;
+	// All cphy_csidN bridge clocks share this root. The CSID driver
+	// programs csiN rates separately and leaves this one at its boot rate.
+	assigned-clocks = <&mmcc CSIPHY_CLK_SRC>;
+	assigned-clock-rates = <200000000>;
+	vdda-supply = <&vreg_l1a_1p225>;
+	vdd_sec-supply = <&vreg_l1b_0p925>;
+	status = "okay";
+};
+
+// SDM630's shared pins 36/37 and 38/39 match clover-o-oss sdm660-pinctrl.
+&cci {
+	status = "okay";
+};

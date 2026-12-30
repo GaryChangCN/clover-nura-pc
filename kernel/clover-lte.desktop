@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=移动数据
+Comment=连接或断开移动数据（需要 IPA2 内核）
+Exec=/usr/local/bin/clover-settings mobile
+Icon=network-cellular-signal-good
+Type=Application
+Categories=Network;Settings;
+Terminal=false

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_menu>
+  <menu id="root-menu" label="应用">
+    <item label="文件管理器"><action name="Execute" command="pcmanfm-qt"/></item>
+    <item label="终端"><action name="Execute" command="/usr/bin/alacritty"/></item>
+    <item label="Foot"><action name="Execute" command="/usr/bin/foot"/></item>
+    <item label="Firefox"><action name="Execute" command="/usr/local/bin/clover-firefox"/></item>
+    <separator />
+    <item label="屏幕键盘"><action name="Execute" command="/usr/local/bin/clover-keyboard"/></item>
+    <item label="设置"><action name="Execute" command="/usr/local/bin/clover-settings"/></item>
+    <item label="相机"><action name="Execute" command="/usr/local/bin/clover-camera"/></item>
+    <item label="蓝牙键盘和鼠标"><action name="Execute" command="/usr/local/bin/clover-settings bluetooth"/></item>
+    <item label="Wi-Fi"><action name="Execute" command="/usr/local/bin/clover-settings network"/></item>
+    <item label="移动数据"><action name="Execute" command="/usr/local/bin/clover-settings mobile"/></item>
+    <item label="旋转屏幕"><action name="Execute" command="/usr/local/bin/clover-rotate"/></item>
+  </menu>
+</openbox_menu>

@@ -1,0 +1,10 @@
+[window]
+dimensions = { columns = 96, lines = 25 }
+padding = { x = 10, y = 8 }
+
+[font]
+normal = { family = "JetBrains Mono", style = "Regular" }
+size = 12.0
+
+[scrolling]
+history = 1000

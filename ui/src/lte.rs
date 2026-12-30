@@ -1,0 +1,439 @@
+//! LTE session controller for the eight-inch clover LTE. No automatic dialing.
+mod qmi;
+use std::{
+    cell::Cell,
+    env, fs,
+    net::Ipv4Addr,
+    os::{
+        fd::AsRawFd,
+        unix::{fs::MetadataExt, process::CommandExt},
+    },
+    path::Path,
+    process::{Command, Stdio},
+    rc::Rc,
+    thread::sleep,
+    time::Duration,
+};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const BASE: &str = "/sys/class/net/rmnet_ipa0/device";
+const PROFILE: &str = "Clover-LTE";
+const LINK: &str = "clover4g";
+const PID: &str = "/run/clover-live.pid";
+const EXE: &str = "/usr/local/sbin/clover-lte";
+fn run(cmd: &str, args: &[&str]) -> Result<String> {
+    let out = Command::new("/usr/bin/timeout")
+        .arg("22")
+        .arg(cmd)
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err(format!("{cmd} operation failed").into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+fn nm(args: &[&str]) -> Result<String> {
+    run("nmcli", args)
+}
+fn ip(args: &[&str]) -> Result<String> {
+    run("ip", args)
+}
+fn modem(arg: &str) -> Result<String> {
+    run("qmicli", &["-d", "qrtr://0", arg])
+}
+fn prop(key: &str) -> Result<String> {
+    Ok(fs::read_to_string(Path::new(BASE).join(key))?
+        .trim()
+        .to_string())
+}
+fn check_device() -> Result<()> {
+    if fs::read("/proc/device-tree/model")? != b"Xiaomi Mi Pad 4 LTE\0"
+        || prop("version")? != "2.6L"
+    {
+        return Err("需要 8 英寸 LTE 版及 IPA2 内核".into());
+    }
+    for name in ["feature/rx_offload", "feature/tx_offload"] {
+        if prop(name)? != "MAP" {
+            return Err("Expected plain QMAP".into());
+        }
+    }
+    Ok(())
+}
+fn registered(s: &str) -> Result<bool> {
+    if ![
+        "Registration state: 'registered'",
+        "PS: 'attached'",
+        "'lte'",
+    ]
+    .iter()
+    .all(|x| s.contains(x))
+    {
+        return Ok(false);
+    }
+    if !s.contains("Roaming status: 'off'") {
+        return Err("未确认非漫游，停止拨号".into());
+    }
+    Ok(true)
+}
+fn parse_apn(text: &str) -> Result<String> {
+    let apn = text
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("APN"))
+        .map(|(_, v)| v.trim())
+        .unwrap_or("");
+    if !(1..=100).contains(&apn.len())
+        || !apn
+            .bytes()
+            .all(|x| x.is_ascii_alphanumeric() || matches!(x, b'.' | b'_' | b'-'))
+        || matches!(
+            apn.to_ascii_lowercase().as_str(),
+            "ims" | "sos" | "emergency"
+        )
+    {
+        return Err("未发现可用的运营商数据接入点".into());
+    }
+    Ok(apn.to_owned())
+}
+fn prepare() -> Result<String> {
+    check_device()?;
+    if !modem("--uim-get-card-status")?.contains("Card state: 'present'") {
+        return Err("未检测到 SIM 卡".into());
+    }
+    if !modem("--dms-get-operating-mode")?.contains("Mode: 'online'") {
+        modem("--dms-set-operating-mode=online")?;
+    }
+    for attempt in 1..=20 {
+        if registered(&modem("--nas-get-serving-system")?)? {
+            break;
+        }
+        if attempt == 20 {
+            return Err("等待 LTE 注册超时".into());
+        }
+        sleep(Duration::from_secs(1))
+    }
+    let apn = parse_apn(&modem("--wds-get-lte-attach-parameters")?)?;
+    let ep = "ep-type=embedded,ep-iface-number=1";
+    let mut fmt = modem(&format!("--wda-get-data-format={ep}")).unwrap_or_default();
+    if !fmt.contains("Link layer protocol") {
+        // The modem's TX is the IPA receive endpoint.
+        let rx = prop("endpoint_id/modem_tx")?.parse::<u32>()?;
+        let tx = prop("endpoint_id/modem_rx")?.parse::<u32>()?;
+        modem(&format!("--dpm-open-port=hw-data-ep-type=embedded,hw-data-ep-iface-number=1,hw-data-rx-id={rx},hw-data-tx-id={tx}"))?;
+    }
+    let plain = |s: &str| s.matches("'qmap'").count() == 2 && s.contains("'raw-ip'");
+    if !plain(&fmt) {
+        fmt=modem(&format!("--wda-set-data-format={ep},link-layer-protocol=raw-ip,ul-protocol=qmap,dl-protocol=qmap,dl-datagram-max-size=8192,dl-max-datagrams=8"))?;
+    }
+    if !plain(&fmt) {
+        return Err("Modem did not accept plain QMAP".into());
+    }
+    Ok(apn)
+}
+struct Lease {
+    address: String,
+    gateway: String,
+    dns: String,
+}
+impl Lease {
+    fn new(addr: u32, mask: u32, gw: u32, servers: [Option<u32>; 2]) -> Result<Self> {
+        let dns = servers
+            .into_iter()
+            .flatten()
+            .filter(|v| *v != 0)
+            .map(|v| Ipv4Addr::from(v).to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        if addr == 0
+            || gw == 0
+            || mask == 0
+            || (!mask).leading_zeros() != mask.count_ones()
+            || addr & mask != gw & mask
+            || dns.is_empty()
+        {
+            return Err("Invalid IPv4 settings".into());
+        }
+        Ok(Self {
+            address: format!("{}/{}", Ipv4Addr::from(addr), mask.leading_ones()),
+            gateway: Ipv4Addr::from(gw).to_string(),
+            dns,
+        })
+    }
+}
+fn active() -> Result<bool> {
+    Ok(nm(&["-t", "-f", "NAME,DEVICE", "con", "show", "--active"])?
+        .lines()
+        .any(|s| s == "Clover-LTE:clover4g"))
+}
+fn configure(
+    lease: Lease,
+    options: &[String],
+    events: &glib::MainLoop,
+    stopping: &Cell<bool>,
+) -> Result<()> {
+    if stopping.get() {
+        return Ok(());
+    }
+    let opt = |name: &str| options.iter().any(|s| s == name);
+    nm(&["device", "set", LINK, "managed", "yes"])?;
+    nm(&[
+        "connection",
+        "add",
+        "save",
+        "no",
+        "type",
+        "generic",
+        "ifname",
+        LINK,
+        "con-name",
+        PROFILE,
+        "connection.autoconnect",
+        "no",
+        "connection.metered",
+        if opt("--unmetered") { "no" } else { "yes" },
+        "ipv4.method",
+        "manual",
+        "ipv4.addresses",
+        &lease.address,
+        "ipv4.gateway",
+        &lease.gateway,
+        "ipv4.route-metric",
+        if opt("--prefer-lte") { "50" } else { "1500" },
+        "ipv4.dns",
+        &lease.dns,
+        "ipv6.method",
+        "disabled",
+    ])?;
+    let up = nm(&[
+        "--wait",
+        "15",
+        "connection",
+        "up",
+        "id",
+        PROFILE,
+        "ifname",
+        LINK,
+    ]);
+    if up.is_ok() && !stopping.get() {
+        println!("LTE connected");
+        events.run()
+    }
+    let cleanup = nm(&["connection", "delete", "id", PROFILE]);
+    up?;
+    cleanup?;
+    Ok(())
+}
+fn session(options: &[String]) -> Result<()> {
+    let lock = lock("/run/clover-session.lock")?;
+    if Path::new("/sys/class/net/clover4g").exists()
+        || nm(&["-t", "-f", "NAME", "con"])?
+            .lines()
+            .any(|l| l == PROFILE)
+    {
+        return Err("Existing network interface or profile".into());
+    }
+    let apn = prepare()?;
+    let events = glib::MainLoop::new(None, false);
+    let stopping = Rc::new(Cell::new(false));
+    for sig in [libc::SIGINT, libc::SIGTERM] {
+        let stop = stopping.clone();
+        let main = events.clone();
+        glib::unix_signal_add_local(sig, move || {
+            stop.set(true);
+            main.quit();
+            glib::ControlFlow::Continue
+        });
+    }
+    ip(&["link", "set", "rmnet_ipa0", "up"])?;
+    let result = (|| -> Result<()> {
+        ip(&[
+            "link",
+            "add",
+            "link",
+            "rmnet_ipa0",
+            "name",
+            LINK,
+            "type",
+            "rmnet",
+            "mux_id",
+            "1",
+        ])?;
+        let connected = ip(&["link", "set", LINK, "mtu", "1420", "up"]).and_then(|_| {
+            qmi::with_link(&apn, |lease| configure(lease, options, &events, &stopping))
+        });
+        let _ = ip(&["link", "del", LINK]);
+        connected
+    })();
+    let _ = ip(&["link", "set", "rmnet_ipa0", "down"]);
+    drop(lock);
+    result
+}
+fn lock(file: &str) -> Result<fs::File> {
+    let f = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(file)?;
+    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err("4G 操作进行中".into());
+    }
+    Ok(f)
+}
+fn session_pid() -> Option<i32> {
+    let pid = fs::read_to_string(PID).ok()?.trim().parse::<i32>().ok()?;
+    if pid < 2 {
+        return None;
+    }
+    let path = format!("/proc/{pid}");
+    if fs::metadata(&path).ok()?.uid() != 0 {
+        return None;
+    }
+    let bytes = fs::read(format!("{path}/cmdline")).ok()?;
+    let args = bytes.split(|b| *b == 0).collect::<Vec<_>>();
+    let exe = fs::read_link(format!("{path}/exe")).ok()?;
+    if args.first() == Some(&EXE.as_bytes())
+        && args.get(1).copied() == Some(b"session")
+        && (exe == Path::new(EXE) || exe == Path::new("/usr/local/sbin/clover-lte (deleted)"))
+    {
+        Some(pid)
+    } else {
+        None
+    }
+}
+fn start(options: &[String]) -> Result<()> {
+    check_device()?;
+    let log = fs::File::create("/run/clover-lte.log")?;
+    let mut cmd = Command::new(EXE);
+    cmd.arg("session")
+        .args(options)
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() < 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+    let mut child = cmd.spawn()?;
+    if let Err(e) = fs::write(PID, child.id().to_string()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e.into());
+    }
+    for _ in 0..100 {
+        if child.try_wait()?.is_some() {
+            let _ = fs::remove_file(PID);
+            return Err("连接失败，详见 /run/clover-lte.log".into());
+        }
+        if active().unwrap_or(false) {
+            println!("4G 已连接");
+            return Ok(());
+        }
+        sleep(Duration::from_secs(1))
+    }
+    unsafe {
+        libc::kill(child.id() as i32, libc::SIGTERM);
+    }
+    Err("连接超时".into())
+}
+fn main() -> Result<()> {
+    env::set_var("PATH", "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin");
+    env::set_var("LC_ALL", "C");
+    unsafe {
+        libc::umask(0o077);
+    }
+    let mut args = env::args().skip(1);
+    let arg = args.next().unwrap_or_else(|| "status".into());
+    let options = args.collect::<Vec<_>>();
+    if !options.is_empty()
+        && (!matches!(arg.as_str(), "on" | "session")
+            || options
+                .iter()
+                .any(|x| !matches!(x.as_str(), "--prefer-lte" | "--unmetered")))
+    {
+        return Err("Invalid connection options".into());
+    }
+    if arg == "--verify" {
+        return Ok(());
+    }
+    if arg == "check" {
+        check_device()?;
+        println!("IPA 2.6L · QMAP");
+        return Ok(());
+    }
+    if arg == "status" {
+        println!(
+            "{}",
+            if active()? {
+                "4G 已连接"
+            } else {
+                "4G 未连接"
+            }
+        );
+        return Ok(());
+    }
+    if unsafe { libc::geteuid() } != 0 {
+        return Err("Use sudo".into());
+    }
+    if arg == "session" {
+        return session(&options);
+    }
+    let _guard = lock("/run/clover-lte.lock")?;
+    let pid = session_pid();
+    let op = if arg == "toggle" {
+        if pid.is_some() {
+            "off"
+        } else {
+            "on"
+        }
+    } else {
+        arg.as_str()
+    };
+    match (op, pid) {
+        ("on", None) => start(&options),
+        ("off", Some(pid)) => {
+            if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            for _ in 0..80 {
+                if session_pid() != Some(pid) {
+                    let _ = fs::remove_file(PID);
+                    println!("移动数据已断开");
+                    return Ok(());
+                }
+                sleep(Duration::from_millis(500))
+            }
+            Err("断开超时".into())
+        }
+        ("off", None) if !active()? => Ok(()),
+        ("on", Some(_)) if active()? => {
+            println!("4G 已连接");
+            Ok(())
+        }
+        _ => Err("连接状态不匹配，未更改现有连接".into()),
+    }
+}
+#[test]
+fn carrier_policy() {
+    let reg = "Registration state: 'registered'\n PS: 'attached'\n'lte'";
+    assert!(registered(reg).is_err());
+    assert!(registered(&format!("{reg}\nRoaming status: 'off'")).unwrap());
+    assert!(!registered("unregistered").unwrap());
+    assert_eq!(parse_apn("  APN: data.apn-1").unwrap(), "data.apn-1");
+    for bad in ["ims", "SOS", "emergency", "bad,extra", "../data", ""] {
+        assert!(parse_apn(&format!("APN: {bad}")).is_err())
+    }
+}
+#[test]
+fn validate_lease() {
+    let good = Lease::new(0xc0000202, 0xffffff00, 0xc0000201, [Some(0x01010101), None]).unwrap();
+    assert_eq!(good.address, "192.0.2.2/24");
+    for (mask, gw) in [(0xffffff00, 0xc0000301), (0xffff00ff, 0xc0000201)] {
+        assert!(Lease::new(0xc0000202, mask, gw, [Some(1), None]).is_err())
+    }
+    assert!(Lease::new(0xc0000202, 0xffffff00, 0xc0000201, [None, None]).is_err())
+}

@@ -1,0 +1,144 @@
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -36,0 +37,3 @@
++#include "libavutil/hwcontext_drm.h"
++#include "libavutil/mem.h"
++#include <drm_fourcc.h>
+@@ -62 +65 @@
+-    return s->avctx->time_base;
++    return s->avctx->time_base.num ? s->avctx->time_base : v4l2_timebase;
+@@ -319,0 +323,52 @@
++}
++
++static void v4l2_free_prime(void *opaque, uint8_t *data)
++{
++    AVDRMFrameDescriptor *desc = (void *)data;
++    close(desc->objects[0].fd);
++    av_free(desc);
++    v4l2_free_buffer(opaque, NULL);
++}
++
++/* Venus exports one linear NV12 object. Keep its capture slot until
++ * the last AVFrame reference is released by the compositor. */
++static int v4l2_buffer_buf_to_prime(AVFrame *frame, V4L2Buffer *buf)
++{
++    const struct v4l2_pix_format_mplane *fmt = &buf->context->format.fmt.pix_mp;
++    const size_t pitch = buf->plane_info[0].bytesperline;
++    const size_t length = buf->plane_info[0].length;
++    const size_t offset = buf->planes[0].data_offset;
++    struct v4l2_exportbuffer exp = {
++        .type = buf->buf.type, .index = buf->buf.index, .flags = O_CLOEXEC | O_RDONLY
++    };
++    AVDRMFrameDescriptor *desc;
++
++    if (buf->buf.type != V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE ||
++        fmt->pixelformat != V4L2_PIX_FMT_NV12 || buf->num_planes != 1 ||
++        !pitch || pitch < buf->context->width || fmt->height < buf->context->height ||
++        offset > length || (length - offset) / pitch < fmt->height + (fmt->height + 1ULL) / 2)
++        return AVERROR(ENOSYS);
++
++    if (ioctl(buf_to_m2mctx(buf)->fd, VIDIOC_EXPBUF, &exp) < 0)
++        return AVERROR(errno);
++    desc = av_mallocz(sizeof(*desc));
++    if (!desc) {
++        close(exp.fd);
++        return AVERROR(ENOMEM);
++    }
++    desc->nb_objects = desc->nb_layers = 1;
++    desc->objects[0] = (AVDRMObjectDescriptor){exp.fd, length, DRM_FORMAT_MOD_LINEAR};
++    desc->layers[0].format = DRM_FORMAT_NV12;
++    desc->layers[0].nb_planes = 2;
++    desc->layers[0].planes[0] = (AVDRMPlaneDescriptor){0, offset, pitch};
++    desc->layers[0].planes[1] = (AVDRMPlaneDescriptor){0, offset + pitch * fmt->height, pitch};
++    frame->buf[0] = av_buffer_create((uint8_t *)desc, sizeof(*desc),
++                                     v4l2_free_prime, buf, AV_BUFFER_FLAG_READONLY);
++    if (!frame->buf[0]) {
++        av_free(desc);
++        close(exp.fd);
++        return AVERROR(ENOMEM);
++    }
++    frame->data[0] = (uint8_t *)desc;
++    frame->format = AV_PIX_FMT_DRM_PRIME;
++    return v4l2_buf_increase_ref(buf);
+@@ -442,0 +498 @@
++    V4L2m2mContext *s = buf_to_m2mctx(avbuf);
+@@ -448 +504,3 @@
+-    ret = v4l2_buffer_buf_to_swframe(frame, avbuf);
++    ret = s->avctx->pix_fmt == AV_PIX_FMT_DRM_PRIME
++        ? v4l2_buffer_buf_to_prime(frame, avbuf)
++        : v4l2_buffer_buf_to_swframe(frame, avbuf);
+@@ -460,0 +519,8 @@
++    for (unsigned i = 0; i < FF_ARRAY_ELEMS(s->timing); i++) {
++        unsigned j = (s->timing_index - 1 - i) % FF_ARRAY_ELEMS(s->timing);
++        if (s->timing[j].pts == frame->pts) {
++            frame->pkt_dts = s->timing[j].dts;
++            frame->duration = s->timing[j].duration;
++            break;
++        }
++    }
+@@ -503,0 +570,2 @@
++    V4L2m2mContext *s = buf_to_m2mctx(out);
++    unsigned j;
+@@ -510,0 +579,4 @@
++    j = s->timing_index++ % FF_ARRAY_ELEMS(s->timing);
++    s->timing[j].pts = pkt->pts;
++    s->timing[j].dts = pkt->dts;
++    s->timing[j].duration = pkt->duration;
+--- a/libavcodec/v4l2_m2m.h
++++ b/libavcodec/v4l2_m2m.h
+@@ -46,0 +47,4 @@
++    /* Carry packet timing through the decoder's display-order queue. */
++    struct { int64_t pts, dts, duration; } timing[64];
++    unsigned timing_index;
++
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -67,0 +68,9 @@
++    if (avctx->pix_fmt == AV_PIX_FMT_NV12 && avctx->get_format &&
++        avctx->get_format != avcodec_default_get_format) {
++        const enum AVPixelFormat formats[] = {
++            AV_PIX_FMT_DRM_PRIME, AV_PIX_FMT_NV12, AV_PIX_FMT_NONE
++        };
++        avctx->pix_fmt = avctx->get_format(avctx, formats);
++        if (avctx->pix_fmt != AV_PIX_FMT_DRM_PRIME && avctx->pix_fmt != AV_PIX_FMT_NV12)
++            return AVERROR(ENOSYS);
++    }
+@@ -136 +145,6 @@
+-static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
++static av_cold int v4l2_decode_init(AVCodecContext *avctx);
++
++/* Venus can still return reordered pictures from before a seek. Detach
++ * both queues, leaving exported slots alive until their last reference.
++ * Reopen on demand so an error can be reported to the browser. */
++static void v4l2_decode_flush(AVCodecContext *avctx)
+@@ -138,3 +152,10 @@
+-    V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
+-    V4L2Context *const capture = &s->capture;
+-    V4L2Context *const output = &s->output;
++    V4L2m2mPriv *priv = avctx->priv_data;
++    if (priv->context && (priv->context->output.streamon || priv->context->draining))
++        ff_v4l2_m2m_codec_end(priv);
++}
++
++static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
++{
++    V4L2m2mPriv *priv = avctx->priv_data;
++    V4L2m2mContext *s = priv->context;
++    V4L2Context *capture, *output;
+@@ -142,0 +164,11 @@
++    if (!s) {
++        ret = v4l2_decode_init(avctx);
++        if (ret < 0) {
++            ff_v4l2_m2m_codec_end(priv);
++            return ret;
++        }
++        s = priv->context;
++    }
++    capture = &s->capture;
++    output = &s->output;
++
+@@ -206 +238 @@
+-    capture->av_pix_fmt = avctx->pix_fmt;
++    capture->av_pix_fmt = avctx->pix_fmt == AV_PIX_FMT_DRM_PRIME ? AV_PIX_FMT_NV12 : avctx->pix_fmt;
+@@ -250,0 +283 @@
++        .flush          = v4l2_decode_flush, \
