@@ -23,6 +23,27 @@
 
 若内置 boot 已经改变，不能假设重启会回到 Android。先确认原机备份和已验证的临时引导方案。不要硬编码 mmcblk 编号，Linux 与 recovery 的枚举可能不同。
 
+## 这台平板怎么运行 Linux
+
+原厂解锁后的引导程序加载 Android 格式的启动镜像，镜像里装的是 Linux 内核、设备树和 initramfs。initramfs 按 UUID 查找 eMMC 或 microSD 上的 ext4 根分区，由 OpenRC 启动系统服务。桌面直接使用 Linux 的显示、输入和网络接口，无需启动 Android 用户空间。设备仍依赖原厂引导链、基带和硬件固件。
+
+```mermaid
+flowchart LR
+    F[临时 Fastboot 引导] --> K[内核 · 设备树 · initramfs]
+    B[内置 boot] --> K
+    K -->|内置根 UUID| E[eMMC userdata]
+    K -->|RC1 UUID| R[microSD 救援卡]
+    R --> O[OpenRC]
+    E --> O
+    O --> L[TinyDM → labwc]
+    O --> N[BlueZ · NetworkManager]
+    L --> U[Dock · 设置 · 键盘]
+    L --> A[Firefox · PCManFM-Qt · Alacritty · Foot]
+    L -. 旧应用按需 .-> X[XWayland]
+```
+
+**boot 决定加载哪个内核，根分区决定系统和应用主要从哪里读写。** 把 boot 写到内置存储，应用仍会从它指定的根分区加载。样机只读测试中，eMMC 顺序读取为 204.0 MiB/s，测试卡为 69.9 MiB/s。4 KiB 随机读分别为 1,762 和 887 次/秒。[测试方法与限制](bring-up.md#resource-use-on-one-4-gb-tablet)
+
 ## Clover 终端构建
 
 UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码，应用 [Wayland 补丁](../ui/alacritty.patch) 后使用上游 Cargo.lock 构建。升级时一并更新工作流的下载地址、版本校验、摘要和补丁，并重做[实机对照](bring-up.md#alacritty-wayland-presentation)。旧版 UI 产物缺少终端和许可文件，不能用于这版镜像。
@@ -44,14 +65,28 @@ UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码
 
 公开仓库使用三套手动工作流，无需添加个人访问令牌。要复现 v0.3.1 的硬件功能，在 IPA2 工作流中关闭 `trees_only`，开启 `test_speakers`、`test_camera_bus` 和 `test_camera_sensors`。Rust 与 IPA2 可分别运行，两者成功后再组装桌面镜像。旧版记录中的运行号不能用于本仓库。
 
-1. 整理一批功能，更新 [CHANGELOG](../CHANGELOG.md)。记录上一次已验证的环境，未验证项单列。每次推送不触发构建。
+1. 整理一批功能，更新 [CHANGELOG](../CHANGELOG.md)。记录上一次已验证的环境，未验证项单列。推送不会触发系统或桌面构建。项目官网由 GitHub Pages 从 main 分支的 docs 目录自动发布。
 2. 需要 LTE 时，优先复用同仓库、主分支、人工触发且成功的 [IPA2 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ipa2.yml) 产物。产物过期或修改内核时，先重新运行该工作流。记录 `RUN_ID-ATTEMPT`，例如运行号 12345 的第二次尝试写作 `12345-2`。
-3. 手动运行 [Rust UI 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ui.yml)。编译和单元测试成功后记录 `RUN_ID-ATTEMPT`。同一份产物包含 clover-ui、clover-rotate、clover-wallpaper、clover-lte、clover-bt-unblock 和 Clover 修正版 Alacritty。四个辅助程序独立运行，不链接 GTK。二进制不包含个人配置。测试用的 layer-shell 库仅供开发机临时验证，镜像通过 apk 安装系统库。
+3. 手动运行 [Rust UI 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ui.yml)。编译和单元测试成功后记录 `RUN_ID-ATTEMPT`。同一份产物包含 clover-ui、clover-rotate、clover-wallpaper、clover-lte、clover-bt-unblock、clover-data 和 Clover 修正版 Alacritty。五个辅助程序独立运行，不链接 GTK。二进制不包含个人配置。测试用的 layer-shell 库仅供开发机临时验证，镜像通过 apk 安装系统库。
 4. 在 [桌面工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/build.yml) 的 main 分支选择 Run workflow。将上一步的编号填入必填项 `ui_run`。`ipa_run` 留空只生成发行版内核，填写后还会生成同一根分区可用的 IPA2 引导镜像。只需要 Actions 产物时将 `draft_version` 留空。
 5. 创建双内核候选草稿时，将 `draft_version` 设为与 CHANGELOG 二级标题完全相同的标签，例如 `v0.1.0-rc.1`。工作流验证文件与源码提交后生成 **Draft + Pre-release**，不会自动公开。Actions 的普通产物保留三天，草稿附件单独保存。
 6. 新一批优化使用新候选编号，不覆盖上一版的下载文件。实机复测完成后补上实测记录、已知问题和回退方式，经维护者确认再发布。公开前逐项检查许可证、内核对应源码、补丁、构建配置与第三方组件再分发条件。
 
 构建在 GitHub ARM64 执行器上运行。脚本固定 pmbootstrap、pmaports、字体、雾凇输入和 OpenCode 版本。发行版仍从滚动仓库取二进制包。保留每次实际产出的校验值和版本清单，不能保证未来同一提交的二进制逐位相同。
+
+### 镜像文件
+
+完整镜像包含第三方设备固件。公开版本提供源码与构建清单，使用 Actions 自行构建后请核对同一批次的 `SHA256SUMS`。两个引导镜像共用一份根文件系统。
+
+| 文件 | 用途 |
+| --- | --- |
+| `rootfs.ext4.zst` | 解压后是单个 ext4 分区镜像，不能当作带分区表的整卡镜像 |
+| `boot.img` | 发行版内核，用于基础桌面和对照测试 |
+| `boot-ipa2.img` | 可选 LTE 测试内核。模块已经装进同一份根文件系统 |
+| `build.txt`、`packages.txt` | 源码提交、构建编号、软件包版本和输入校验信息 |
+| `ipa2.config`、`ipa2.release` | 使用 IPA2 时的内核配置和模块版本 |
+
+**不要混用不同批次的 boot 和根分区。** 通用镜像不含个人 SSH 密钥、可复用登录密码、SIM 信息或蓝牙地址。带有设备地址的蓝牙测试镜像必须单独生成，不能上传。
 
 ### 终端工具的版本与验证
 
@@ -153,3 +188,11 @@ RC1 第一次从 TWRP 经 Fastboot 启动时，内核在第 19 秒收到基带�
 内置安装从 v0.3.1 迁移。旧系统和离线根分区备份均通过只读检查，保留配套 boot、校准数据和个人资料。TWRP 自动挂载的 userdata 和救援卡先卸载，救援卡设为只读。首次使用 TWRP 自带的 dd 通过管道写入时出现读取错误，完整读回摘要不一致。经临时文件验证后改用 BusyBox dd 和 iflag=fullblock 重新写入。清缓存后完整读回 3395 MiB 与原镜像一致，随后才扩容。迁回的 5531 个文件校验通过。保留新版服务账户，确认禁止自动刷写 boot 的配置生效。
 
 临时启动实测后写入本机专用 boot 并读回完整 64 MiB。普通重启后再次核对 boot、TWRP、GPT、存储身份和内核模块。回退时将旧根分区和旧 boot 配套使用。详见[实测与已知限制](bring-up.md#v040-internal-boot)。
+
+## 组件来源与许可
+
+仓库根目录的 [MIT 许可证](../LICENSE) 适用于未另行标注的原创部分。构建镜像时还会引入上游组件。分发前请按所用版本核对各组件的许可及源码要求。
+
+- 设备支持基于 [Nura 设备包](https://gitlab.nura.eco/nura/pmaports/-/tree/main/device/testing/device-xiaomi-clover) 和 [SDM660 社区内核](https://github.com/sdm660-mainline/linux)，构建使用 [pmbootstrap](https://docs.nura.eco/pmbootstrap/main/)。[相机驱动](../kernel/camera/README.md) 和设备树片段保留各文件的 GPL 声明。
+- [Alacritty 补丁](../ui/alacritty.patch) 和 [FFmpeg 补丁](../scripts/ffmpeg-venus.patch) 涉及上游代码，保留原项目的许可要求。设备固件不在本项目 MIT 授权范围内。
+- [雾凇拼音](https://github.com/iDvel/rime-ice/tree/1b6b7d8f02889df9a7fb17e6597bcb4b3835c8f9) 按 GPL-3.0 提供。镜像保留词库来源和许可证。[Noto Sans SC](https://github.com/google/fonts/tree/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc) 使用 SIL OFL，随镜像安装许可文本。
