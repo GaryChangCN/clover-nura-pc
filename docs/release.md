@@ -23,6 +23,23 @@
 
 若内置 boot 已经改变，不能假设重启会回到 Android。先确认原机备份和已验证的临时引导方案。不要硬编码 mmcblk 编号，Linux 与 recovery 的枚举可能不同。
 
+## 首次登录与管理员权限
+
+| 账号 | 原始镜像中的状态 |
+| --- | --- |
+| `user` | TinyDM 自动登录，属于 `wheel` 组。初始密码锁定，无默认密码。自行设置后，用自己的密码执行 `sudo` 或确认管理操作。 |
+| `root` | 密码锁定，禁止 SSH 登录。正常使用无需开启。 |
+
+**全新安装**时，先校验镜像，在可信的 ARM64 Linux 维护环境中确认目标根分区已离线挂载到 `/mnt/new`。检查目标设备、UUID 和系统信息，确认不是维护环境自身的根分区，再交互式设置密码。
+
+```sh
+findmnt --mountpoint /mnt/new
+cat /mnt/new/etc/os-release
+sudo chroot /mnt/new /usr/bin/passwd user
+```
+
+不要将密码作为参数、构建变量或日志内容。SSH 只接受密钥，按[安装说明](#可选的干净-microsd-验收)配置自己的公钥。自动登录不提供物理访问保护。**保留数据重刷**时先按下文恢复快照，勿提前修改新镜像的账户、密钥或主目录，否则会破坏出厂校验。迁移后沿用原密码。
+
 ## 这台平板怎么运行 Linux
 
 原厂解锁后的引导程序加载 Android 格式的启动镜像，镜像里装的是 Linux 内核、设备树和 initramfs。initramfs 按 UUID 查找 eMMC 或 microSD 上的 ext4 根分区，由 OpenRC 启动系统服务。桌面直接使用 Linux 的显示、输入和网络接口，无需启动 Android 用户空间。设备仍依赖原厂引导链、基带和硬件固件。
@@ -67,7 +84,7 @@ UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码
 
 1. 整理一批功能，更新 [CHANGELOG](../CHANGELOG.md)。记录上一次已验证的环境，未验证项单列。推送不会触发系统或桌面构建。项目官网由 GitHub Pages 从 main 分支的 docs 目录自动发布。
 2. 需要 LTE 时，优先复用同仓库、主分支、人工触发且成功的 [IPA2 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ipa2.yml) 产物。产物过期或修改内核时，先重新运行该工作流。记录 `RUN_ID-ATTEMPT`，例如运行号 12345 的第二次尝试写作 `12345-2`。
-3. 手动运行 [Rust UI 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ui.yml)。编译和单元测试成功后记录 `RUN_ID-ATTEMPT`。同一份产物包含 clover-ui、clover-rotate、clover-wallpaper、clover-lte、clover-bt-unblock、clover-data 和 Clover 修正版 Alacritty。五个辅助程序独立运行，不链接 GTK。二进制不包含个人配置。测试用的 layer-shell 库仅供开发机临时验证，镜像通过 apk 安装系统库。
+3. 手动运行 [Rust UI 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ui.yml)。编译和单元测试成功后记录 `RUN_ID-ATTEMPT`。同一份产物包含 clover-ui、clover-rotate、clover-wallpaper、clover-lte、clover-bt-unblock、clover-data、clover-update 和 Clover 修正版 Alacritty。六个辅助程序独立运行，不链接 GTK。二进制不包含个人配置。测试用的 layer-shell 库仅供开发机临时验证，镜像通过 apk 安装系统库。
 4. 在 [桌面工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/build.yml) 的 main 分支选择 Run workflow。将上一步的编号填入必填项 `ui_run`。`ipa_run` 留空只生成发行版内核，填写后还会生成同一根分区可用的 IPA2 引导镜像。只需要 Actions 产物时将 `draft_version` 留空。
 5. 创建双内核候选草稿时，将 `draft_version` 设为与 CHANGELOG 二级标题完全相同的标签，例如 `v0.1.0-rc.1`。工作流验证文件与源码提交后生成 **Draft + Pre-release**，不会自动公开。Actions 的普通产物保留三天，草稿附件单独保存。
 6. 新一批优化使用新候选编号，不覆盖上一版的下载文件。实机复测完成后补上实测记录、已知问题和回退方式，经维护者确认再发布。公开前逐项检查许可证、内核对应源码、补丁、构建配置与第三方组件再分发条件。
@@ -80,6 +97,7 @@ UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码
 
 | 文件 | 用途 |
 | --- | --- |
+| `cloverlte-system-v1.bin` | Clover 系统组件更新包，仅用于已经安装更新工具的版本 |
 | `rootfs.ext4.zst` | 解压后是单个 ext4 分区镜像，不能当作带分区表的整卡镜像 |
 | `boot.img` | 发行版内核，用于基础桌面和对照测试 |
 | `boot-ipa2.img` | 可选 LTE 测试内核。模块已经装进同一份根文件系统 |
@@ -87,6 +105,16 @@ UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码
 | `ipa2.config`、`ipa2.release` | 使用 IPA2 时的内核配置和模块版本 |
 
 **不要混用不同批次的 boot 和根分区。** 通用镜像不含个人 SSH 密钥、可复用登录密码、SIM 信息或蓝牙地址。带有设备地址的蓝牙测试镜像必须单独生成，不能上传。
+
+### Clover 组件发布
+
+从 v0.6.0 开始，UI 工作流将七个 ARM64 程序打包为 `cloverlte-system-v1.bin`，桌面工作流核对同一批产物并将更新包加入校验清单和发布草稿。发布正式版时，标签必须与 Cargo 版本一致（如 `v0.6.0`），保留该附件。检查附件、第三方依赖许可和实际安装结果后再发布。不要把含固件的镜像、个性化文件或备份随包公开。
+
+[更新工具](../ui/src/update.rs) 只查询本仓库最新非预发布版本。安装时重新读取版本和 GitHub 提供的 SHA-256，比对下载长度、摘要、包头版本及 ARM64 类型。信任边界为 GitHub HTTPS 和本仓库发布权限，没有另外的离线签名。更新程序不接受自定义地址、归档路径或安装脚本。
+
+程序目录位于 `/usr/local/lib/clover/slot-a` 和 `slot-b`，共用 `current` 链接。安装前逐个执行 `--verify`，检查完成后原子切换链接。回退仅在有更早的可用目录时开放。已运行的程序要重启才会全部切到目标版本。桌面异常时，可从本机终端或 SSH 执行 `/usr/local/sbin/clover-update previous`，再用 `sudo /usr/local/sbin/clover-update rollback vX.Y.Z` 指定上一步显示的版本。
+
+旧版平板需先[保留数据升级](#保留数据升级和重刷)到含双目录和更新工具的系统。工具不升级内核、固件、Alpine 软件包、终端或会话配置，以上变更仍需完整镜像。不会自动运行 apk、写 boot 或修改主目录。
 
 ### 终端工具的版本与验证
 

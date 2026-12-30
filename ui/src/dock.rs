@@ -1,6 +1,6 @@
 use super::*;
 use wayland::{Control, Request, Task};
-const PINS: [&str; 3] = ["firefox", "pcmanfm-qt", "alacritty"];
+const PINS: [&str; 3] = ["firefox", "pcmanfm-qt", "foot"];
 fn key(s: &str) -> String {
     let id = s.to_lowercase();
     match id.as_str() {
@@ -15,9 +15,9 @@ fn key(s: &str) -> String {
 fn app_info(id: &str) -> (&str, &str) {
     match id {
         "firefox" => ("Firefox", "firefox"),
-        "foot" => ("Foot", "utilities-terminal-symbolic"),
+        "foot" => ("终端 · Foot", "utilities-terminal-symbolic"),
         "opencode" => ("OpenCode", "utilities-terminal-symbolic"),
-        "alacritty" => ("终端", "utilities-terminal-symbolic"),
+        "alacritty" => ("Alacritty", "utilities-terminal-symbolic"),
         "pcmanfm-qt" => ("文件", "folder"),
         "clover-camera" => ("相机", "camera-photo"),
         "clover-settings" => ("设置", "preferences-system-symbolic"),
@@ -43,7 +43,7 @@ fn open(id: &str) {
                 "/usr/bin/alacritty"
             }])
         }
-        "foot" => launch(&["foot"]),
+        "foot" => launch(&["/usr/bin/foot"]),
         "clover-camera" => launch_ui(&["camera"]),
         "clover-settings" => launch_ui(&["settings"]),
         _ => {
@@ -274,6 +274,7 @@ impl Dock {
                     };
                     if let Some(d) = weak.upgrade() {
                         if sleeping {
+                            d.keys.cancel();
                             d.voice.cancel();
                             return;
                         }
@@ -433,6 +434,7 @@ impl Dock {
         let weak = Rc::downgrade(&dock);
         pause.connect_activate(move |_, _| {
             if let Some(d) = weak.upgrade() {
+                d.keys.cancel();
                 d.voice.cancel()
             }
         });
@@ -482,6 +484,11 @@ impl Dock {
                             .any(|old| old.id == t.id && old.minimized)
                 }) {
                     camera::pause_preview();
+                }
+                if tasks.iter().find(|t| t.active).map(|t| t.id)
+                    != d.tasks.borrow().iter().find(|t| t.active).map(|t| t.id)
+                {
+                    d.keys.cancel();
                 }
                 let changed = signature(&tasks) != signature(&d.tasks.borrow());
                 if let Some(task) = tasks.iter().find(|t| t.active && !t.minimized) {
@@ -573,6 +580,7 @@ impl Dock {
             "blank" => self.ctl.send(Request::Blank),
             "idle-timeout" => self.ctl.send(Request::IdleTimeout),
             "keyboard" => self.keys.toggle(),
+            "keyboard-reload" => self.keys.reload(),
             "touch" => self.mouse.set_active(false),
             "mouse" => self.mouse.set_active(true),
             "voice-reload" => self.reload_voice(),
@@ -1036,6 +1044,15 @@ fn apps(b: &gtk::Button, width: i32, height: i32, side: bool, recent: &[String])
     for app in all {
         let Some(s) = app.id() else { continue };
         let id = key(s.trim_end_matches(".desktop"));
+        // Hide only the retired bundled launcher on older installations.
+        if id == "opencode"
+            && app.commandline().is_some_and(|cmd| {
+                cmd.to_string_lossy()
+                    .contains("/usr/local/bin/opencode --standalone")
+            })
+        {
+            continue;
+        }
         if app.should_show()
             && !ids.contains(&id)
             && !matches!(

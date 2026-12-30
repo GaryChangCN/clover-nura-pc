@@ -9,6 +9,7 @@ use std::{
     rc::Rc,
     time::Duration,
 };
+mod about;
 mod audio;
 mod background;
 mod bluetooth;
@@ -23,6 +24,7 @@ mod power;
 mod settings;
 mod shelf;
 mod speech;
+mod t9;
 mod tray;
 mod voice;
 mod wayland;

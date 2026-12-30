@@ -88,6 +88,7 @@ if [[ -n "${IPA_RUN:-}" ]]; then
 fi
 sudo e2fsck -fn "$img"
 sudo zstd -T0 -4 -c "$img" > dist/rootfs.ext4.zst
+cp "$RUNNER_TEMP/ui/cloverlte-system-v1.bin" dist/
 cd dist
 {
   echo "ui_run=$UI_RUN"
@@ -97,7 +98,7 @@ cd dist
   echo "ui_tree=$(cat "$RUNNER_TEMP/ui/source.tree")"
   echo "alacritty_sha256=$(sha256sum "$RUNNER_TEMP/ui/alacritty" | cut -d' ' -f1)"
   echo "ui_sha256=$(sha256sum "$RUNNER_TEMP/ui/clover-ui" | cut -d' ' -f1)"
-  for service in rotate wallpaper lte bt-unblock; do
+  for service in rotate wallpaper lte bt-unblock data update; do
     echo "${service}_sha256=$(sha256sum "$RUNNER_TEMP/ui/clover-$service" | cut -d' ' -f1)"
   done
   echo "source=$GITHUB_SHA"

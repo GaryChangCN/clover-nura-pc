@@ -15,7 +15,7 @@
 - Fcitx5 走 Wayland input-method-v2，保留 `--disable=xcb,xim`。GTK 和 Qt 使用 Wayland 输入协议。仅支持 XIM 的旧程序单独评估兼容方案。
 - 雾凇全拼的 PreeditMode 保持 `Do not show`。拼音留在候选窗，由合成器跟随光标定位。不要全局拦截网页按键。输入法和屏幕键盘独立开关。
 - 界面和候选窗使用 Noto Sans SC，回退 Noto Sans CJK SC，终端保留等宽字体。主题见 [Clover](Clover/theme.conf)。
-- [Alacritty](alacritty.toml) 和备用终端 [Foot](foot.ini)与 [Fontconfig 等宽回退](35-clover-ui.conf)保持一致。更换字体时验证中英文列宽、粗斜体、框线和命令行图标。保留用户自己的终端配置。
+- [Foot](foot.ini) 和备用终端 [Alacritty](alacritty.toml)与 [Fontconfig 等宽回退](35-clover-ui.conf)保持一致。更换字体时验证中英文列宽、粗斜体、框线和命令行图标。保留用户自己的终端配置。
 
 ## 显示与后台服务
 

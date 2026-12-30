@@ -14,6 +14,9 @@ chroot "$root" /bin/sh -ec '
 '
 
 chroot "$root" passwd -l user
+grep -Eq "^root:[!*]" "$root/etc/shadow"
+grep -Eq "^user:[!*]" "$root/etc/shadow"
+chroot "$root" id -nG user | grep -qw wheel
 install -Dm755 desktop/clover-display "$root/etc/init.d/clover-display"
 ln -sfn /etc/init.d/clover-display "$root/etc/runlevels/default/clover-display"
 for service in dbus elogind bluetooth networkmanager iio-sensor-proxy tinydm; do
@@ -59,6 +62,7 @@ cat > "$root/etc/xdg/labwc/environment" <<'ENV'
 QT_QPA_PLATFORM=wayland
 QT_QPA_PLATFORMTHEME=lxqt
 XDG_CURRENT_DESKTOP=labwc
+TERMINAL=/usr/bin/foot
 XMODIFIERS=@im=fcitx
 GTK_IM_MODULE=wayland
 QT_IM_MODULE=wayland
@@ -83,16 +87,24 @@ chroot "$root" /lib/ld-musl-aarch64.so.1 --list /usr/local/bin/opencode
 test -s "$root/usr/lib/rime-plugins/librime-lua.so"
 install -Dm644 desktop/menu.xml "$root/etc/xdg/labwc/menu.xml"
 install -d -o 10000 -g 10000 "$root/home/user/.config"
-install -Dm755 "$3/ui/clover-ui" "$root/usr/local/lib/clover/clover-ui"
-for app in clover-rotate clover-wallpaper; do
-  install -Dm755 "$3/ui/$app" "$root/usr/local/bin/$app"
-  chroot "$root" "/usr/local/bin/$app" --verify
+# One link selects a complete Clover userspace generation. Boot, base
+# packages and home directories do not participate in this switch.
+clover=/usr/local/lib/clover
+install -d "$root$clover/slot-a" "$root/usr/local/bin" "$root/usr/local/sbin"
+ln -s slot-a "$root$clover/current"
+for app in clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock clover-data clover-update; do
+  install -m755 "$3/ui/$app" "$root$clover/slot-a/$app"
+  case "$app" in
+    clover-ui) dest=$clover ;;
+    clover-rotate|clover-wallpaper) dest=/usr/local/bin ;;
+    *) dest=/usr/local/sbin ;;
+  esac
+  ln -sfn "$clover/current/$app" "$root$dest/$app"
+  chroot "$root" "$dest/$app" --verify
 done
+chroot "$root" /usr/local/sbin/clover-update --verify > "$root$clover/slot-a/version"
+chmod 644 "$root$clover/slot-a/version"
 ln -sfn clover-wallpaper "$root/usr/local/bin/clover-bing"
-for app in clover-lte clover-bt-unblock clover-data; do
-  install -Dm755 "$3/ui/$app" "$root/usr/local/sbin/$app"
-  chroot "$root" "/usr/local/sbin/$app" --verify
-done
 for role in dock settings keyboard touch-check camera; do
   install -Dm755 scripts/ui.sh "$root/usr/local/bin/clover-$role"
 done
@@ -106,6 +118,7 @@ install -Dm644 desktop/classicui.conf "$root/home/user/.config/fcitx5/conf/class
 install -d "$root$data/themes/Clover"
 install -m644 desktop/Clover/* "$root$data/themes/Clover/"
 python3 scripts/rime-ice.py "${2:?Rime Ice archive}" "$root$data/rime"
+for dict in base 8105; do test -s "$root$data/rime/cn_dicts/$dict.dict.yaml"; done
 install -m644 desktop/default.custom.yaml "$root$data/rime/"
 chroot "$root" rime_deployer --build "$data/rime" /usr/share/rime-data "$data/rime/build"
 for f in rime_ice.table.bin rime_ice.prism.bin melt_eng.prism.bin; do
@@ -140,14 +153,13 @@ sed 's|^Exec=alacritty|Exec=/usr/local/bin/alacritty|;s|^TryExec=alacritty|TryEx
   "$root/usr/share/applications/Alacritty.desktop" > "$root/usr/local/share/applications/Alacritty.desktop"
 grep -qx 'Exec=/usr/local/bin/alacritty' "$root/usr/local/share/applications/Alacritty.desktop"
 chroot "$root" /usr/local/bin/alacritty --version | grep -F 'alacritty 0.17.0'
-install -Dm644 desktop/opencode.desktop "$root/usr/local/share/applications/opencode.desktop"
 install -d -o 10000 -g 10000 "$root/home/user/Projects" "$root/home/user/.config/alacritty" \
   "$root/home/user/.config/pcmanfm-qt" "$root/home/user/.config/pcmanfm-qt/default"
 install -m644 -o 10000 -g 10000 desktop/alacritty.toml "$root/home/user/.config/alacritty/alacritty.toml"
 fm="$root/home/user/.config/pcmanfm-qt/default/settings.conf"
-printf '[System]\nTerminal=alacritty\n' > "$fm"
+printf '[System]\nTerminal=foot\n' > "$fm"
 chown 10000:10000 "$fm"
-printf 'Alacritty.desktop\nfoot.desktop\n' > "$root/etc/xdg/xdg-terminals.list"
+printf 'foot.desktop\nAlacritty.desktop\n' > "$root/etc/xdg/xdg-terminals.list"
 for entry in Alacritty foot; do test -s "$root/usr/share/applications/$entry.desktop"; done
 chroot "$root" /usr/bin/alacritty --version
 for entry in 'lxqt-config' 'blueman-manager'; do

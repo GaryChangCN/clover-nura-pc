@@ -46,7 +46,6 @@
 !/desktop/51-clover-speaker.conf
 !/desktop/foot.ini
 !/desktop/alacritty.toml
-!/desktop/opencode.desktop
 !/CHANGELOG.md
 !/docs/
 !/docs/.nojekyll
@@ -58,6 +57,8 @@
 !/docs/images/desktop.jpg
 !/docs/images/dock.png
 !/docs/images/settings.png
+!/docs/images/keyboard-060.png
+!/docs/images/t9-060.png
 !/.github/workflows/ui.yml
 !/ui/
 !/ui/alacritty.patch

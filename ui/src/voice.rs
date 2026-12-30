@@ -353,6 +353,7 @@ pub fn page(s: &Rc<settings::Settings>, root: &gtk::Box) {
     show.add_css_class("light");
     row.append(&show);
     settings::add_row(&general, &row);
+    keyboard::preference(s, &general);
     for (name, title, desc, symbol, active) in [
         (
             "floating",

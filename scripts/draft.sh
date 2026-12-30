@@ -8,7 +8,7 @@ test "$GITHUB_REF" = refs/heads/main
   grep -Fx "source=$GITHUB_SHA" build.txt
   for file in *; do
     case "$file" in
-      boot.img|boot-ipa2.img|rootfs.ext4.zst|packages.txt|ipa2.config|ipa2.release|build.txt|SHA256SUMS) ;;
+      boot.img|boot-ipa2.img|rootfs.ext4.zst|cloverlte-system-v1.bin|packages.txt|ipa2.config|ipa2.release|build.txt|SHA256SUMS) ;;
       *) echo "Unexpected asset"; exit 1 ;;
     esac
     test -s "$file" && test ! -L "$file" || exit 1

@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [虚拟鼠标](#虚拟鼠标) · [快捷键](#快捷键) · [语音输入](voice.md) · [数据迁移](release.md#保留数据升级和重刷)
 
-以下操作和截图对应 v0.5.0 开发版。旧版的入口可能不同。
+以下操作对应 v0.6.0 开发版，键盘截图来自 v0.6.0，其余截图来自 v0.5.0。旧版的入口和默认终端可能不同。
 
 ## 任务栏和设置
 
@@ -31,6 +31,16 @@
 
 ## 键盘与语音
 
+在「设置 → 键盘与语音 → 中文布局」选择全键盘或九宫格拼音。中文默认全键盘，英文始终使用全键盘。横竖屏会自动调整按键高度。Esc、Caps、Super、Delete 和 F1 到 F12 在符号页。
+
+![横屏全键盘，数字、字母、方向键和编辑键](images/keyboard-060.png)
+
+九宫格使用本机雾凇的单字和基础词典。例如输入「你好」时，依次点 **6、4、4、2、6**，再点「你好」或按空格。候选词下方显示拼音，可翻页。长句可分词选择，已选部分会从待输入数字中移除。退格修改数字，「清空」取消组词。收起键盘或切换应用会清空未确认内容。
+
+![竖屏九宫格输入 64426 后的中文候选词](images/t9-060.png)
+
+九宫格独立进行离线匹配，不使用云服务，不学习输入历史，也不读取 Rime 个人短语。使用完整的 Rime 方案和个人词库请切回全键盘。
+
 拖动输入浮标可改变位置。点键盘按钮打开或收起屏幕键盘，用「中」和「英」切换输入法。使用雾凇拼音时，选中候选词后才会把中文写入应用。
 
 在「设置 → 键盘与语音」管理浮标和麦克风。语音识别默认关闭，启用后需配置自己的服务。点停止或录满 30 秒后，录音会上传到所选服务，可能产生费用。长期保存的密钥在自动登录后需要手动解锁。详见[语音配置和隐私说明](voice.md)。
@@ -53,20 +63,26 @@ Super 通常是键盘上的 Windows 徽标键。完整映射见 [labwc 配置](.
 | Super + K | 屏幕键盘 | Ctrl + Space | 中英切换 |
 | Super + N | Wi-Fi | Super + R | 轮换并锁定方向 |
 | Super + E | 文件管理器 | Super + W | Firefox |
-| Super + Enter | Alacritty | Super + Shift + Enter | Foot |
+| Super + Enter | Foot | Super + Shift + Enter | Alacritty |
 
 ## 终端开发工具
 
-按 Super + Enter 打开 [Alacritty](bring-up.md#alacritty-wayland-presentation)，按 Super + Shift + Enter 打开备用终端 Foot。个人设置分别位于 `~/.config/alacritty/alacritty.toml` 和 `~/.config/foot/foot.ini`。
+默认终端是 Foot，个人配置位于 `~/.config/foot/foot.ini`。[Alacritty](bring-up.md#alacritty-wayland-presentation) 仍可用，个人配置位于 `~/.config/alacritty/alacritty.toml`。从旧版迁移过来的文件管理器可能保留了原来的终端偏好，可在其设置中改为 `foot`。
 
 | 快捷键 | 操作 |
 | --- | --- |
 | Ctrl + 加号 / 减号 / 0 | 放大、缩小、还原字号 |
 | Ctrl + Shift + C / V | 复制、粘贴 |
 | Ctrl + Shift + F | 在 Alacritty 搜索历史输出 |
-| Super + Enter | 新开 Alacritty 窗口 |
+| Super + Enter | 新开 Foot 窗口 |
 
-系统包含 curl、Git、OpenSSH 客户端和 OpenCode。进入项目目录运行 `opencode --standalone` 启动独立会话，用 `opencode models --standalone` 查看可用模型。镜像不带模型密钥或个人账号。具体项目、插件和语言服务器可能需要额外的运行环境。
+系统保留 OpenCode 命令行，不再提供独立应用图标。打开终端，在项目目录运行 `opencode` 即可。Node.js 和 Codex CLI 可自行安装在用户目录。Clover 组件更新和保留数据升级会保留用户目录。
+
+## 关于与更新
+
+在「设置 → 关于与更新」查看 Clover 和内核版本、打开官网或 GitHub，也可手动检查正式版。系统不会定期联网检查。发现兼容更新后会显示版本和下载大小，确认并完成管理员验证后才会下载。安装完成后，请保存工作并从电源菜单重启。
+
+可用更新包含 Clover 桌面、旋转、壁纸、移动网络、蓝牙辅助、个人数据迁移和更新工具。**不替换内核、固件、系统软件包和个人配置**。第一次从旧版迁移或需要完整系统更新，请参阅[保留数据升级和重刷](release.md#保留数据升级和重刷)。若已有上一版组件，页面会提供「回退」。[发布和手动恢复](release.md#clover-组件发布)
 
 ## 硬件支持范围
 

@@ -116,6 +116,8 @@ popover .app-menu button.primary:hover {background:#1153ac;}
 window.keyboard {background:#e6eef9;}
 .keyboard button {background:white; min-height:44px; min-width:0; padding:0; font-size:18px;
  box-shadow:0 1px #c1d2e3;}
+.keyboard .spelling {font-size:12px; color:#465d78;}
+.keyboard button.nine {font-size:21px;font-weight:600;}
 .keyboard button.fn {background:#d4e1f2;font-size:14px;}
 .keyboard button.enter,.keyboard button.selected {background:#1763c6;color:white;}
 .keyboard button:active {background:#a5caff;color:#12386d;}

@@ -38,7 +38,7 @@ const CATEGORIES: &[(&str, &str, Art, &str)] = &[
         "voice",
         "键盘与语音",
         Art::Mic,
-        "屏幕键盘 语音输入 听写 讯飞 azure openai 麦克风 悬浮 voice",
+        "屏幕键盘 九宫格 全键盘 拼音 t9 语音输入 听写 讯飞 azure openai 麦克风 悬浮 voice",
     ),
     (
         "desktop",
@@ -59,6 +59,12 @@ const CATEGORIES: &[(&str, &str, Art, &str)] = &[
         "应用与语言",
         Art::Launcher,
         "默认应用 键盘 鼠标 区域",
+    ),
+    (
+        "about",
+        "关于与更新",
+        Art::Settings,
+        "系统升级 系统更新 版本 开源 官网 项目 许可 clover nura github update",
     ),
 ];
 
@@ -507,6 +513,7 @@ impl Settings {
             "bluetooth" => bluetooth::page(self, &self.page),
             "network" => network::page(self, &self.page),
             "mobile" => mobile(self, &self.page),
+            "about" => about::page(self, &self.page),
             "system" => {
                 self.page.append(&heading("应用与语言"));
                 for (symbol, t, cmd) in [
