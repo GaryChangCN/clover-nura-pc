@@ -2,7 +2,7 @@
 
 把 **8 英寸小米平板 4 LTE** 用作一台能触控、能接键鼠的轻量电脑。系统基于 postmarketOS / Nura，使用社区 Linux 内核、Wayland 和为这块屏幕改写的桌面组件。
 
-[实机记录](docs/bring-up.md) · [版本变更](CHANGELOG.md) · [手动构建](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/build.yml) · [版本发布](https://github.com/GaryChangCN/clover-nura-pc/releases) · [开发约定](AGENTS.md)
+[项目官网](https://garychang.cn/clover-nura-pc/) · [实机记录](docs/bring-up.md) · [版本变更](CHANGELOG.md) · [手动构建](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/build.yml) · [版本发布](https://github.com/GaryChangCN/clover-nura-pc/releases) · [开发约定](AGENTS.md)
 
 ![小米平板 4 LTE 上的开始菜单、任务栏和输入浮标](docs/images/menu-050.png)
 
@@ -64,7 +64,7 @@ sh scripts/test-ipa-boot.sh
 
 - **桌面与系统**　先读 [AGENTS.md](AGENTS.md)。Rust 桌面和后台程序在 [ui/src](ui/src)，会话、字体与启动入口在 [desktop](desktop)，镜像集成在 [scripts](scripts)，LTE 和蓝牙适配在 [kernel](kernel)。主分支包含最新验收说明。
 - **连接样机**　通过 USB 连接。新电脑可生成独立 SSH 密钥，将公钥加入平板用户的 `~/.ssh/authorized_keys`。首次连接前在平板本地核对主机公钥指纹。项目不存储登录凭据。
-- **构建与安装**　日常 UI 迭代可单独测试。正式构建走 [GitHub Actions](.github/workflows)，普通 push 不触发构建。刷机前先看[启动保护和验收](docs/release.md)。救援卡和对应的本机引导文件应成套保管，不能直接使用另一台设备的蓝牙镜像。
+- **构建与安装**　日常 UI 迭代可单独测试。正式构建走 [GitHub Actions](.github/workflows)，普通 push 不触发系统和桌面构建。官网由 GitHub Pages 从 main 分支的 `docs/` 目录自动发布。刷机前先看[启动保护和验收](docs/release.md)。救援卡和对应的本机引导文件应成套保管，不能直接使用另一台设备的蓝牙镜像。
 
 ## 这台平板怎么运行 Linux
 

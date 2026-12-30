@@ -48,6 +48,10 @@
 !/desktop/opencode.desktop
 !/CHANGELOG.md
 !/docs/
+!/docs/.nojekyll
+!/docs/index.html
+!/docs/site.css
+!/docs/clover.svg
 !/docs/*.md
 !/docs/images/
 !/docs/images/desktop.jpg

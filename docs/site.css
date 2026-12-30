@@ -1,0 +1,121 @@
+:root {
+  color-scheme: light;
+  --ink: #191d30;
+  --soft: #535769;
+  --red: #b41d44;
+  --rule: #e5e3e7;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--ink);
+}
+* { box-sizing: border-box }
+body, h1, h2, p { margin: 0 }
+body {
+  background: radial-gradient(ellipse 54% 470px at 80% 320px, #ffd2c3 0%, #ffe5e4 37%, transparent 89%),
+              linear-gradient(#fffafa, white 740px);
+}
+a { color: inherit; text-decoration: none }
+a:hover { color: var(--red) }
+:focus-visible { outline: 3px solid #375bc4; outline-offset: 4px }
+svg { width: 1.08em; height: 1.08em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.symbols { position: absolute; width: 0; height: 0 }
+.wrap { width: min(88%, 1200px); margin-inline: auto }
+header, nav, .brand, .repo, .actions, .button, article a, .resources a, footer {
+  display: flex; align-items: center; gap: 10px;
+}
+header, footer, .resources a { justify-content: space-between }
+header { min-height: 88px; font-size: 15px; font-weight: 550 }
+.brand { font-size: 21px; font-weight: 730; letter-spacing: -.7px }
+nav { gap: clamp(24px, 3vw, 54px); margin-left: auto; margin-right: 3vw }
+nav a, .repo { padding-block: 12px }
+.repo { border: 1px solid #21192430; border-radius: 24px; padding: 9px 18px }
+.hero {
+  display: grid; grid-template-columns: 41% 55%; gap: 4%; align-items: center;
+  padding-block: clamp(56px, 6vw, 96px) clamp(82px, 8vw, 124px);
+}
+.eyebrow { color: var(--red); font-weight: 700; font-size: 13px; letter-spacing: .15em }
+.eyebrow b { color: #d9949c; margin: 0 6px }
+h1 { margin: 22px 0; font-size: clamp(36px, 4.3vw, 60px); line-height: 1.24; letter-spacing: -.055em; font-weight: 770 }
+em { color: var(--red); font-style: normal }
+p { color: var(--soft); line-height: 1.85; text-wrap: pretty }
+.intro p { font-size: clamp(16px, 1.3vw, 18px); max-width: 25em }
+.actions { gap: 14px; margin-top: 34px }
+.button {
+  justify-content: center; padding: 0 23px; min-height: 50px; font-weight: 600;
+  border-radius: 12px; background: white; border: 1px solid #21192425;
+}
+.primary { color: white; background: var(--red); border-color: var(--red); box-shadow: 0 5px 15px #b41d4421 }
+.primary:hover { background: #941536; color: white }
+.showcase { position: relative }
+.showcase input { position: absolute; opacity: 0; width: 1px; height: 1px }
+.tablet {
+  position: relative; padding: 2.65%; border: 2px solid #535057; border-radius: 5% / 7.7%;
+  background: #121316;
+  box-shadow: inset 0 0 0 1px #9c9591, 0 2px 2px #28252e88, 0 16px 30px -8px #42192245, 0 38px 68px -26px #ab51574d;
+}
+.tablet::before {
+  content: ""; position: absolute; width: 1%; aspect-ratio: 1; left: .95%; top: 50%;
+  background: #2c3441; box-shadow: inset 1px 1px 2px #010310; border-radius: 50%;
+}
+.tablet img { display: block; width: 100%; height: auto; border-radius: 1% / 1.6% }
+.tablet a { display: none; cursor: zoom-in }
+#menu:checked ~ .tablet .menu, #settings:checked ~ .tablet .settings { display: block }
+.switch, .showcase small { position: absolute; top: calc(100% + 21px) }
+.switch { left: 50%; transform: translateX(-50%); display: flex; gap: 6px; white-space: nowrap }
+.switch label { padding: 10px 16px; border-radius: 30px; cursor: pointer; color: var(--soft); font-size: 14px }
+.switch label:hover { color: var(--red) }
+#menu:checked ~ .switch [for=menu], #settings:checked ~ .switch [for=settings] {
+  background: #191d30; color: white;
+}
+#menu:focus-visible ~ .switch [for=menu], #settings:focus-visible ~ .switch [for=settings] {
+  outline: 3px solid #375bc4; outline-offset: 2px;
+}
+.showcase small { right: 0; line-height: 40px; color: var(--soft); font-size: 12px }
+#features {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6%;
+  border-top: 1px solid var(--rule); padding-block: 56px 72px; margin-top: 32px;
+}
+article { display: flex; flex-direction: column; align-items: flex-start }
+article > svg { width: 32px; height: 32px; color: var(--red); stroke-width: 1.6 }
+h2 { font-size: clamp(21px, 1.65vw, 25px); letter-spacing: -.035em; margin: 18px 0 10px }
+article p { margin-bottom: 14px }
+article a { color: var(--red); margin-top: auto; font-size: 15px; font-weight: 600; min-height: 40px }
+article a:hover { text-decoration: underline; text-underline-offset: 4px }
+#start { background: #faf6f6 }
+.guide { display: grid; grid-template-columns: 48% 42%; gap: 10%; padding-block: 76px; align-items: center }
+.guide h2 { font-size: clamp(26px, 2.5vw, 36px) }
+.guide p { margin-top: 14px }
+.resources a { border-bottom: 1px solid #e4dcdc; padding-block: 19px; font-weight: 600 }
+.resources svg { color: var(--red) }
+footer { padding-block: 30px; color: var(--soft); font-size: 14px; flex-wrap: wrap }
+footer span:first-child { font-weight: 700; color: var(--ink) }
+@media (max-width: 1020px) {
+  .wrap { width: 91% }
+  .button { padding-inline: 16px }
+  .switch { left: 0; transform: none }
+  #features { gap: 4% }
+}
+@media (max-width: 800px) {
+  body { background: radial-gradient(ellipse 86% 350px at 65% 580px, #ffd3ca, transparent 95%), linear-gradient(#fffafa, white 900px) }
+  .wrap { width: min(89%, 620px) }
+  .hero { grid-template-columns: 1fr; gap: 44px; text-align: center; padding-block: 44px 66px }
+  .intro p { margin: auto }
+  .actions { justify-content: center; margin-top: 24px }
+  h1 { font-size: clamp(35px, 8.6vw, 53px); margin-block: 14px }
+  .guide, #features { grid-template-columns: 1fr; gap: 32px; padding-block: 42px }
+  article { display: grid; grid-template-columns: 32px auto; column-gap: 18px }
+  article h2 { margin: 0 0 6px }
+  article p, article a { grid-column: 2; margin-bottom: 0 }
+  header { min-height: 70px }
+  nav { display: none }
+  .brand { font-size: 18px; gap: 7px }
+  .repo { font-size: 14px; padding-inline: 13px }
+  .switch, .showcase small { top: calc(100% + 13px) }
+  .switch label { padding-inline: 12px }
+}
+@media (max-width: 390px) {
+  .button { font-size: 14px; padding-inline: 11px; gap: 6px }
+  .showcase small { font-size: 11px }
+  .switch label { padding-inline: 8px }
+  footer { font-size: 12px }
+}
+.guide p a { color: var(--red); text-decoration: underline; text-underline-offset: 3px }
