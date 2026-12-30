@@ -14,7 +14,12 @@ struct Choice {
     target: Target,
 }
 
-const CHOICES: [Choice; 4] = [
+const CHOICES: [Choice; 5] = [
+    Choice {
+        title: "睡眠",
+        icon: "weather-clear-night-symbolic",
+        target: Target::Session("Suspend"),
+    },
     Choice {
         title: "关机",
         icon: "system-shutdown-symbolic",
@@ -47,7 +52,7 @@ pub fn button() -> gtk::Button {
     row.append(&icon("system-shutdown-symbolic", 21));
     row.append(&label("电源"));
     entry.set_child(Some(&row));
-    entry.set_tooltip_text(Some("关机与重启"));
+    entry.set_tooltip_text(Some("睡眠、关机与重启"));
     entry.add_css_class("power-button");
     entry
 }
@@ -112,10 +117,15 @@ fn confirmation(stack: &gtk::Stack, choice: Choice) -> gtk::Box {
     title.add_css_class("heading");
     page.append(&title);
     let mut detail = match choice.target {
+        Target::Session("Suspend") => {
+            "应用会暂停，网络可能断开。短按电源键唤醒，睡眠不会锁屏。".to_owned()
+        }
         Target::Session(_) => "应用将关闭，未保存的内容会丢失。".to_owned(),
         Target::Boot(_) => "管理员验证通过后会立即重启，请先保存文件并关闭应用。".to_owned(),
     };
-    if read("/proc/mounts").contains(" /usr/lib/modules tmpfs ") {
+    if choice.target != Target::Session("Suspend")
+        && read("/proc/mounts").contains(" /usr/lib/modules tmpfs ")
+    {
         detail.push_str("当前使用临时内核，下次正常开机将恢复原版。");
     }
     let body = label(&detail);
@@ -213,6 +223,7 @@ fn power_actions_use_fixed_destinations() {
     assert_eq!(
         CHOICES.map(|c| c.target),
         [
+            Target::Session("Suspend"),
             Target::Session("PowerOff"),
             Target::Session("Reboot"),
             Target::Boot("recovery"),

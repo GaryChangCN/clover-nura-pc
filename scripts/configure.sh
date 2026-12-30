@@ -14,6 +14,8 @@ chroot "$root" /bin/sh -ec '
 '
 
 chroot "$root" passwd -l user
+install -Dm755 desktop/clover-display "$root/etc/init.d/clover-display"
+ln -sfn /etc/init.d/clover-display "$root/etc/runlevels/default/clover-display"
 for service in dbus elogind bluetooth networkmanager iio-sensor-proxy tinydm; do
   test -f "$root/etc/init.d/$service"
   ln -sfn "/etc/init.d/$service" "$root/etc/runlevels/default/$service"
@@ -21,6 +23,7 @@ done
 # OpenRC console installs no desktop session bus. Share one with every GUI app.
 sessions="$root/usr/share/wayland-sessions"
 test -x "$root/usr/bin/dbus-run-session"
+test -x "$root/usr/bin/gdbus"
 sed 's/^Exec=labwc$/Exec=dbus-run-session -- labwc/' "$sessions/labwc.desktop" > "$sessions/clover-labwc.desktop"
 grep -qx 'Exec=dbus-run-session -- labwc' "$sessions/clover-labwc.desktop"
 chroot "$root" tinydm-set-session -f -s /usr/share/wayland-sessions/clover-labwc.desktop
@@ -32,7 +35,7 @@ if grep -q "^seat:" "$root/etc/group"; then chroot "$root" addgroup user seat; f
 install -Dm755 desktop/autostart "$root/etc/xdg/labwc/autostart"
 install -Dm644 desktop/50-clover-audio.conf "$root/etc/pipewire/pipewire.conf.d/50-clover-audio.conf"
 install -Dm644 desktop/51-clover-speaker.conf "$root/etc/wireplumber/wireplumber.conf.d/51-clover-speaker.conf"
-for bin in pipewire pipewire-pulse wireplumber wpctl pactl pw-dump gst-launch-1.0 pkexec reboot-mode cam; do test -x "$root/usr/bin/$bin"; done
+for bin in pipewire pipewire-pulse wireplumber wpctl pactl pacat secret-tool gnome-keyring-daemon timeout pw-dump gst-launch-1.0 pkexec reboot-mode cam; do test -x "$root/usr/bin/$bin"; done
 test -f "$root/usr/lib/gstreamer-1.0/libgstlibcamera.so"
 # The stock card has no speaker. Marking its only output unavailable
 # disables the whole duplex profile, including the internal microphone.
@@ -121,6 +124,22 @@ for file in COPYING.LGPLv2.1 ffmpeg-9.1.tar.xz ffmpeg-venus.flags ffmpeg-venus.p
   install -Dm644 "$3/venus/$file" "$root/usr/local/share/clover/ffmpeg/$file"
 done
 install -d "$root/usr/local/share/applications"
+# Keep Alpine's package and terminfo intact. Use the Clover build from every
+# desktop entry, including the New Terminal action in Alacritty.desktop.
+install -Dm755 "$3/ui/alacritty" "$root/usr/local/bin/alacritty"
+# Nura's interactive shell searches ~/.local/bin and /usr/bin only.
+install -d -o 10000 -g 10000 "$root/home/user/.local" "$root/home/user/.local/bin"
+for name in alacritty opencode; do
+  ln -sfn "/usr/local/bin/$name" "$root/home/user/.local/bin/$name"
+done
+for license in LICENSE-APACHE LICENSE-MIT; do
+  install -Dm644 "$3/ui/$license" "$root/usr/local/share/licenses/alacritty-clover/$license"
+done
+install -Dm644 ui/alacritty.patch "$root/usr/local/share/licenses/alacritty-clover/alacritty.patch"
+sed 's|^Exec=alacritty|Exec=/usr/local/bin/alacritty|;s|^TryExec=alacritty|TryExec=/usr/local/bin/alacritty|' \
+  "$root/usr/share/applications/Alacritty.desktop" > "$root/usr/local/share/applications/Alacritty.desktop"
+grep -qx 'Exec=/usr/local/bin/alacritty' "$root/usr/local/share/applications/Alacritty.desktop"
+chroot "$root" /usr/local/bin/alacritty --version | grep -F 'alacritty 0.17.0'
 install -Dm644 desktop/opencode.desktop "$root/usr/local/share/applications/opencode.desktop"
 install -d -o 10000 -g 10000 "$root/home/user/Projects" "$root/home/user/.config/alacritty" \
   "$root/home/user/.config/pcmanfm-qt" "$root/home/user/.config/pcmanfm-qt/default"

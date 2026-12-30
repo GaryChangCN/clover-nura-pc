@@ -15,6 +15,63 @@ delegate_noop!(State: ignore Notifier);
 delegate_noop!(State: ignore Manager);
 
 pub const DELAYS: [u32; 5] = [30, 60, 180, 300, 0];
+pub fn dim_enabled() -> bool {
+    crate::read(crate::config("idle-dim")) != "off"
+}
+
+fn dim_after(seconds: u32) -> u32 {
+    (seconds / 2).min(60)
+}
+
+fn dim_level(current: u32, max: u32) -> Option<u32> {
+    let target = (current / 3).max(max / 20).max(1);
+    (current <= max && target < current).then_some(target)
+}
+
+// Serialize login1 calls so a touch during an in-flight dim always restores
+// the original level. Never overwrite a later manual brightness adjustment.
+pub(super) async fn backlight(events: async_channel::Receiver<bool>) {
+    use crate::{read, settings::set_brightness};
+    let level = || {
+        read("/sys/class/backlight/backlight/brightness")
+            .parse::<u32>()
+            .ok()
+    };
+    let mut saved = None;
+    while let Ok(mut dim) = events.recv().await {
+        while let Ok(latest) = events.try_recv() {
+            dim = latest;
+        }
+        if !dim {
+            if let Some((original, reduced)) = saved.take() {
+                if level() == Some(reduced) && set_brightness(original).await.is_err() {
+                    eprintln!("Could not restore display brightness");
+                }
+            }
+            continue;
+        }
+        if saved.is_some() || read("/sys/class/power_supply/qcom-battery/status") != "Discharging" {
+            continue;
+        }
+        let Some(current) = level() else { continue };
+        let Ok(max) = read("/sys/class/backlight/backlight/max_brightness").parse() else {
+            continue;
+        };
+        if let Some(reduced) = dim_level(current, max) {
+            if set_brightness(reduced).await.is_ok() {
+                saved = Some((current, reduced));
+            }
+        }
+    }
+}
+
+#[test]
+fn dim_only_before_blanking_and_never_raise_brightness() {
+    assert_eq!(DELAYS.map(dim_after), [15, 30, 60, 60, 0]);
+    assert_eq!(dim_level(1228, 4095), Some(409));
+    assert_eq!(dim_level(122, 4095), None);
+    assert_eq!(dim_level(1228, 0), None);
+}
 pub fn delay() -> u32 {
     crate::read(crate::config("idle-seconds"))
         .parse()
@@ -30,11 +87,22 @@ pub(super) struct Screen {
     on: Option<bool>,
     notifier: Option<Notifier>,
     timer: Option<Timer>,
+    dim_timer: Option<Timer>,
+    pub(super) dimmed: bool,
     auto_off: bool,
     resumed: Option<Instant>,
 }
 
 impl Screen {
+    pub(super) fn visible(&self) -> bool {
+        self.on != Some(false)
+    }
+    pub(super) fn system_resumed(&mut self) {
+        // The release of the key that woke the system can reach labwc after login1.
+        if self.on == Some(true) {
+            self.resumed = Some(Instant::now());
+        }
+    }
     pub(super) fn new(globals: &GlobalList, q: &QueueHandle<State>, seat: &WlSeat) -> Self {
         let mut s = Self {
             manager: globals.bind(q, 1..=1, ()).ok(),
@@ -55,6 +123,10 @@ impl Screen {
         s
     }
     pub(super) fn reset(&mut self, q: &QueueHandle<State>, seat: &WlSeat) {
+        self.dimmed = false;
+        if let Some(old) = self.dim_timer.take() {
+            old.destroy();
+        }
         if let Some(old) = self.timer.take() {
             old.destroy();
         }
@@ -63,6 +135,10 @@ impl Screen {
         if let Some(n) = self.notifier.as_ref().filter(|_| seconds != 0) {
             // Honor idle inhibitors, e.g. during video playback.
             self.timer = Some(n.get_idle_notification(seconds * 1000, seat, q, ()));
+            if dim_enabled() {
+                self.dim_timer =
+                    Some(n.get_idle_notification(dim_after(seconds) * 1000, seat, q, ()));
+            }
         }
     }
     fn set(&mut self, on: bool) {
@@ -128,14 +204,24 @@ impl Dispatch<Panel, ()> for State {
                 mode: WEnum::Value(mode),
             } => {
                 s.screen.on = Some(mode == Mode::On);
+                s.dirty = true;
                 if mode == Mode::Off {
-                    glib::idle_add_once(crate::camera::pause_preview);
+                    s.screen.dimmed = false;
+                    glib::idle_add_once(|| {
+                        use gio::prelude::*;
+                        if let Some(app) = gio::Application::default() {
+                            app.activate_action("cancel-dictation", None);
+                        }
+                        crate::camera::pause_preview();
+                    });
                 }
             }
             power::Event::Failed => {
                 panel.destroy();
                 s.screen.panel = None;
                 s.screen.on = None;
+                s.screen.dimmed = false;
+                s.dirty = true;
                 eprintln!("DSI-1 power control unavailable");
             }
             _ => (),
@@ -152,6 +238,11 @@ impl Dispatch<Timer, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         let screen = &mut s.screen;
+        if screen.dim_timer.as_ref() == Some(timer) {
+            screen.dimmed = matches!(e, idle::Event::Idled) && screen.on == Some(true);
+            s.dirty = true;
+            return;
+        }
         if screen.timer.as_ref() != Some(timer) {
             return;
         }

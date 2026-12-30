@@ -19,6 +19,9 @@ button.danger {color:#bc342c;}
 .shelf, popover > contents {background:#f6f9ff; border:1px solid #d7e3f2;
  border-radius:16px; padding:5px; box-shadow:0 2px 4px alpha(#132a43,.14);color:#1a304c;}
 .shelf button {min-height:48px;min-width:36px;padding:0 5px;border-radius:11px;}
+.voice button {font-size:18px; min-width:40px; min-height:44px;}
+.voice-result {border:1px solid #d7e3f2; box-shadow:0 2px 4px alpha(#132a43,.14);}
+.voice button.recording {background:#ba302b;color:white;}
 .shelf .active {background:#e0edff;}
 .shelf .mark {min-height:4px;border-radius:3px; background:#7290ac;}
 .shelf .active .mark {background:#1763c6;}

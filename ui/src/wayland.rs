@@ -36,12 +36,14 @@ pub struct Task {
 }
 pub enum Request {
     Power,
+    Resumed,
     Blank,
     IdleTimeout,
     Focus(u32),
     Minimize(u32),
     Close(u32),
     Tap(u32, u32),
+    Text(String, async_channel::Sender<bool>),
     Hide,
 }
 #[derive(Clone)]
@@ -137,13 +139,56 @@ const MAP: &[u8] = b"xkb_keymap {
  xkb_symbols { include \"pc+us+inet(evdev)\" };
 };\0";
 
-pub fn start() -> (Control, async_channel::Receiver<Vec<Task>>) {
+// Use a short-lived layout, like wtype. Only numeric Unicode keysyms enter the
+// keymap. Neither the system clipboard nor the screen keyboard layout changes.
+fn type_text(
+    text: &str,
+    manager: &KeyManager,
+    seat: &WlSeat,
+    q: &QueueHandle<State>,
+    ms: u32,
+) -> std::io::Result<()> {
+    use std::os::fd::FromRawFd;
+    let chars: Vec<_> = text.chars().filter(|c| !c.is_control()).collect();
+    // Limit physical codes to letter keys. Some clients also inspect keycodes.
+    let letters: Vec<u32> = (16..=25).chain(30..=38).chain(44..=50).collect();
+    for batch in chars.chunks(letters.len()) {
+        let mut codes = String::new();
+        let mut symbols = String::new();
+        for (i, c) in batch.iter().enumerate() {
+            codes.push_str(&format!("<V{i:02}> = {};\n", letters[i] + 8));
+            symbols.push_str(&format!("key <V{i:02}> {{ [ U{:04X} ] }};\n", *c as u32));
+        }
+        let map=format!("xkb_keymap {{ xkb_keycodes {{ minimum=8; maximum=255; {codes} }}; xkb_types {{ include \"complete\" }}; xkb_compatibility {{ include \"complete\" }}; xkb_symbols {{ {symbols} }}; }};\0");
+        let fd = unsafe { libc::memfd_create(c"clover-dictation".as_ptr(), libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+        file.write_all(map.as_bytes())?;
+        std::io::Seek::rewind(&mut file)?;
+        let vk = manager.create_virtual_keyboard(seat, q, ());
+        vk.keymap(1, file.as_fd(), map.len() as u32);
+        vk.modifiers(0, 0, 0, 0);
+        for &code in &letters[..batch.len()] {
+            vk.key(ms, code, 1);
+            vk.key(ms, code, 0);
+        }
+        vk.destroy();
+    }
+    Ok(())
+}
+
+type Snapshot = (Vec<Task>, bool);
+pub fn start() -> (Control, async_channel::Receiver<Snapshot>) {
     let (w, r) = UnixStream::pair().expect("wake socket");
     w.set_nonblocking(true).unwrap();
     let (tx, rx) = mpsc::channel();
     let (out, events) = async_channel::unbounded();
+    let (dim, changes) = async_channel::unbounded();
+    crate::spawn(screen::backlight(changes));
     std::thread::spawn(move || {
-        if let Err(e) = run(r, rx, out) {
+        if let Err(e) = run(r, rx, out, dim) {
             eprintln!("Wayland: {e}");
         }
     });
@@ -153,7 +198,8 @@ pub fn start() -> (Control, async_channel::Receiver<Vec<Task>>) {
 fn run(
     mut wake: UnixStream,
     rx: mpsc::Receiver<Request>,
-    out: async_channel::Sender<Vec<Task>>,
+    out: async_channel::Sender<Snapshot>,
+    dim: async_channel::Sender<bool>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use std::os::fd::FromRawFd;
     let conn = Connection::connect_to_env()?;
@@ -172,11 +218,16 @@ fn run(
     queue.roundtrip(&mut s)?;
     queue.roundtrip(&mut s)?;
     let start = std::time::Instant::now();
+    let mut dimmed = false;
     loop {
         queue.dispatch_pending(&mut s)?;
+        if dimmed != s.screen.dimmed {
+            dimmed = s.screen.dimmed;
+            let _ = dim.try_send(dimmed);
+        }
         if s.dirty {
-            out.send_blocking(s.tasks.values().map(|(_, t)| t.clone()).collect())
-                .ok();
+            let tasks = s.tasks.values().map(|(_, t)| t.clone()).collect();
+            out.send_blocking((tasks, s.screen.visible())).ok();
             s.dirty = false;
         }
         conn.flush()?;
@@ -210,8 +261,26 @@ fn run(
         for msg in rx.try_iter() {
             match msg {
                 Request::Power => s.screen.toggle(),
+                Request::Resumed => s.screen.system_resumed(),
                 Request::Blank => s.screen.blank(),
                 Request::IdleTimeout => s.screen.reset(&q, &seat),
+                Request::Text(text, done) => {
+                    // Fence virtual key delivery before the caller restores the IME.
+                    let sent = s.screen.visible()
+                        && s.tasks.values().any(|(_, t)| t.active)
+                        && type_text(
+                            &text,
+                            &keyboard,
+                            &seat,
+                            &q,
+                            start.elapsed().as_millis() as u32,
+                        )
+                        .is_ok();
+                    if sent {
+                        queue.roundtrip(&mut s)?;
+                    }
+                    let _ = done.try_send(sent);
+                }
                 Request::Tap(code, mods) => {
                     if vk.is_none() {
                         let fd = unsafe {

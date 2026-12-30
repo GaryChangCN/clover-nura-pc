@@ -5,6 +5,7 @@ pub struct Settings {
     pub win: gtk::ApplicationWindow,
     nav: Vec<(&'static str, gtk::Button)>,
     page: gtk::Box,
+    sidebar: gtk::Box,
     pub note: gtk::Label,
     pub epoch: Cell<u64>,
     pub busy: Cell<bool>,
@@ -86,6 +87,7 @@ impl Settings {
         for (id, title, symbol) in [
             ("home", "显示与外观", "video-display-symbolic"),
             ("audio", "声音", "audio-volume-high-symbolic"),
+            ("voice", "语音输入", "audio-input-microphone-symbolic"),
             (
                 "desktop",
                 "Dock 与壁纸",
@@ -125,6 +127,7 @@ impl Settings {
             win,
             nav,
             page,
+            sidebar: side,
             note,
             epoch: Cell::new(0),
             busy: Cell::new(false),
@@ -153,6 +156,9 @@ impl Settings {
         });
         s
     }
+    pub fn make_room_for_voice(&self, enabled: bool) {
+        self.sidebar.set_margin_start(if enabled { 68 } else { 0 });
+    }
     pub fn message(&self, t: &str) {
         self.note.set_text(t);
         self.note.set_visible(!t.is_empty())
@@ -165,6 +171,7 @@ impl Settings {
         }
     }
     pub fn open(self: &Page, id: &str) {
+        self.make_room_for_voice(voice::enabled());
         self.win.unminimize();
         self.win.present();
         if self.busy.get() {
@@ -186,8 +193,10 @@ impl Settings {
         self.epoch.set(self.epoch.get() + 1);
         self.message("");
         clear(&self.page);
+        self.page.set_spacing(if name == "voice" { 6 } else { 12 });
         match name {
             "audio" => audio::page(self, &self.page),
+            "voice" => voice::page(self, &self.page),
             "desktop" => desktop::page(self, &self.page),
             "bluetooth" => bluetooth::page(self, &self.page),
             "network" => network::page(self, &self.page),
@@ -261,7 +270,7 @@ pub fn brightness() -> gtk::Box {
     });
     line
 }
-async fn set_brightness(level: u32) -> Result<(), glib::Error> {
+pub(crate) async fn set_brightness(level: u32) -> Result<(), glib::Error> {
     let bus = gio::bus_get_future(gio::BusType::System).await?;
     let dest = Some("org.freedesktop.login1");
     let seat = bus
@@ -321,6 +330,38 @@ fn display(s: &Page, page: &gtk::Box) {
     line.append(&delay);
     line.append(&button("立即息屏", || launch_ui(&["blank"])));
     page.append(&line);
+    let dim_row = row(
+        "空闲时调暗",
+        "电池供电时，在自动息屏前降低亮度，触控或按键后恢复",
+    );
+    let dim = gtk::Switch::new();
+    dim.set_valign(gtk::Align::Center);
+    dim.set_active(wayland::screen::dim_enabled());
+    dim.set_sensitive(current != 0);
+    let weak = dim.downgrade();
+    delay.connect_selected_notify(move |choice| {
+        if let Some(dim) = weak.upgrade() {
+            dim.set_sensitive(choice.selected() < times.len() as u32 - 1);
+        }
+    });
+    let owner = Rc::downgrade(s);
+    dim.connect_state_set(move |_, enabled| {
+        let file = config("idle-dim");
+        let value = if enabled { "on" } else { "off" };
+        if std::fs::create_dir_all(file.parent().unwrap()).is_ok()
+            && glib::file_set_contents(&file, value.as_bytes()).is_ok()
+        {
+            launch_ui(&["idle-timeout"]);
+            glib::Propagation::Proceed
+        } else {
+            if let Some(s) = owner.upgrade() {
+                s.message("无法保存亮度偏好");
+            }
+            glib::Propagation::Stop
+        }
+    });
+    dim_row.append(&dim);
+    page.append(&dim_row);
     let mut controls = vec![("transform", "toggle", rotate.clone())];
     for (title, key, choices) in [
         (

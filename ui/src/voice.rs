@@ -1,0 +1,786 @@
+//! Non-focusing dictation strip, owned by the existing Dock.
+use super::*;
+use serde_json::{json, Value};
+use speech::{Service, MAX_BYTES};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use wayland::{Control, Request};
+
+const PROVIDERS: [&str; 3] = ["xfyun", "azure", "openai"];
+pub fn enabled() -> bool {
+    load()["enabled"] == true
+}
+fn load() -> Value {
+    serde_json::from_str(&read(config("voice.json")))
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
+}
+// Never serialize credentials, even when reading a pre-release configuration.
+fn metadata(data: &Value) -> Value {
+    let mut out = json!({"enabled":data["enabled"]==true,"provider":data["provider"]});
+    for id in PROVIDERS {
+        if data[id]["record"].is_string() {
+            let row = &data[id];
+            out[id] = json!({"record":row["record"],"option":row["option"],"persistent":row["persistent"]==true});
+        }
+    }
+    out
+}
+const LOCKED: &str = "密钥环不可用或会话已结束，请解锁或重新填写密钥";
+type Reply<T> = Result<T, &'static str>;
+
+// Pipe secrets directly to libsecret. The session collection works on auto-login
+// without prompting for the password of the persistent login keyring.
+async fn keyring(op: &str, id: &str, row: &Value, input: Option<&Value>) -> Reply<Value> {
+    let record = row["record"].as_str().ok_or(LOCKED)?;
+    let mut args = vec!["/usr/bin/timeout", "45", "/usr/bin/secret-tool", op];
+    if op == "store" {
+        args.push("--label=Clover 语音输入");
+        if row["persistent"] != true {
+            args.push("--collection=/org/freedesktop/secrets/collection/session");
+        }
+    }
+    args.extend([
+        "application",
+        "org.clover.Voice",
+        "provider",
+        id,
+        "record",
+        record,
+    ]);
+    let flags = gio::SubprocessFlags::STDIN_PIPE
+        | gio::SubprocessFlags::STDOUT_PIPE
+        | gio::SubprocessFlags::STDERR_PIPE;
+    let proc = gio::Subprocess::newv(
+        &args
+            .into_iter()
+            .map(std::ffi::OsStr::new)
+            .collect::<Vec<_>>(),
+        flags,
+    )
+    .map_err(|_| LOCKED)?;
+    let data = glib::Bytes::from_owned(input.map(|v| v.to_string()).unwrap_or_default());
+    let (out, err) = proc
+        .communicate_future(Some(&data))
+        .await
+        .map_err(|_| LOCKED)?;
+    if !proc.is_successful() {
+        // A session item may already have disappeared on logout.
+        if op == "clear"
+            && proc.has_exited()
+            && proc.exit_status() == 1
+            && err.is_none_or(|b| b.is_empty())
+        {
+            return Ok(Value::Null);
+        }
+        return Err(LOCKED);
+    }
+    if op == "lookup" {
+        return serde_json::from_slice(&out.ok_or(LOCKED)?).map_err(|_| LOCKED);
+    }
+    Ok(Value::Null)
+}
+async fn selected(cfg: &Value) -> Reply<Service> {
+    let id = cfg["provider"]
+        .as_str()
+        .filter(|id| PROVIDERS.contains(id))
+        .ok_or(LOCKED)?;
+    let mut data = cfg.clone();
+    data[id] = keyring("lookup", id, &cfg[id], None).await?;
+    if data[id]["option"] != cfg[id]["option"] {
+        return Err(LOCKED);
+    }
+    Service::from_config(&data)
+}
+async fn update(id: &str, credentials: Option<Value>, persistent: bool) -> Reply<&'static str> {
+    let mut cfg = load();
+    let old = cfg[id].clone();
+    let Some(mut creds) = credentials else {
+        keyring("clear", id, &old, None).await?;
+        cfg[id] = Value::Null;
+        if cfg["provider"] == id {
+            cfg["provider"] = Value::Null;
+        }
+        return store(&cfg).then_some("已清除").ok_or("无法更新语音设置");
+    };
+    if creds["key"] == "" && creds["secret"] == "" && old["record"].is_string() {
+        let previous = keyring("lookup", id, &old, None).await?;
+        if id != "openai" && previous["option"] != creds["option"] {
+            return Err("更换资源时请重新填写密钥");
+        }
+        creds["key"] = previous["key"].clone();
+        creds["secret"] = previous["secret"].clone();
+    }
+    cfg["provider"] = json!(id);
+    cfg[id] = creds.clone();
+    Service::from_config(&cfg)?;
+    cfg[id] = json!({"option":creds["option"],"record":glib::uuid_string_random().as_str(),"persistent":persistent});
+    keyring("store", id, &cfg[id], Some(&creds)).await?;
+    if !store(&cfg) {
+        let _ = keyring("clear", id, &cfg[id], None).await;
+        return Err("无法保存语音设置");
+    }
+    if old["record"].is_string() && keyring("clear", id, &old, None).await.is_err() {
+        return Ok("已保存，旧密钥仍需在系统密钥环中删除");
+    }
+    Ok("已保存并选用此服务")
+}
+fn change(
+    s: Rc<settings::Settings>,
+    id: &'static str,
+    credentials: Option<Value>,
+    persistent: bool,
+) {
+    s.lock(true);
+    s.message("正在访问系统密钥环…");
+    spawn(async move {
+        let result = update(id, credentials, persistent).await;
+        s.lock(false);
+        match result {
+            Ok(msg) => {
+                launch_ui(&["voice-reload"]);
+                s.open("voice");
+                s.message(msg)
+            }
+            Err(msg) => s.message(msg),
+        }
+    });
+}
+#[test]
+fn config_never_contains_keys() {
+    let cfg = json!({"enabled":true,"provider":"azure","azure":{"option":"demo","record":"id","key":"sensitive","secret":"sensitive"},"xfyun":{"key":"sensitive"}});
+    let file = metadata(&cfg);
+    assert!(!file.to_string().contains("sensitive"));
+    assert_eq!(file["azure"]["record"], "id");
+    assert!(file["xfyun"].is_null());
+}
+fn store(data: &Value) -> bool {
+    let dest = config("voice.json");
+    if std::fs::create_dir_all(dest.parent().unwrap()).is_err() {
+        return false;
+    }
+    gio::File::for_path(dest)
+        .replace_contents(
+            metadata(data).to_string().as_bytes(),
+            None,
+            false,
+            gio::FileCreateFlags::PRIVATE | gio::FileCreateFlags::REPLACE_DESTINATION,
+            gio::Cancellable::NONE,
+        )
+        .is_ok()
+}
+fn save(s: &settings::Settings, data: &Value) -> bool {
+    if !store(data) {
+        s.message("无法保存语音设置");
+        return false;
+    }
+    launch_ui(&["voice-reload"]);
+    s.make_room_for_voice(data["enabled"] == true);
+    s.message("已保存");
+    true
+}
+pub fn page(s: &Rc<settings::Settings>, root: &gtk::Box) {
+    root.append(&settings::heading("语音输入"));
+    let cfg = load();
+    let row = settings::row("语音悬浮条", "拖动麦克风可移动，编辑按键可离线使用");
+    let toggle = gtk::Switch::builder()
+        .valign(gtk::Align::Center)
+        .active(cfg["enabled"] == true)
+        .build();
+    row.append(&toggle);
+    root.append(&row);
+    let weak = Rc::downgrade(s);
+    toggle.connect_state_set(move |_, on| {
+        let mut cfg = load();
+        cfg["enabled"] = json!(on);
+        if weak.upgrade().is_some_and(|s| save(&s, &cfg)) {
+            glib::Propagation::Proceed
+        } else {
+            glib::Propagation::Stop
+        }
+    });
+    let row = settings::row("识别服务", "点停止或满 30 秒上传，可能计费");
+    let select = gtk::DropDown::from_strings(&["讯飞听写", "Azure Speech", "OpenAI"]);
+    let active = PROVIDERS
+        .iter()
+        .position(|&id| cfg["provider"] == id)
+        .unwrap_or(0);
+    select.set_selected(active as u32);
+    row.append(&select);
+    root.append(&row);
+    let fields = v(5);
+    root.append(&fields);
+    provider_fields(s, &fields, active);
+    let weak = Rc::downgrade(s);
+    select.connect_selected_notify(move |dd| {
+        if let Some(s) = weak.upgrade() {
+            let i = dd.selected() as usize;
+            if i < PROVIDERS.len() {
+                s.message("点「保存并使用」后切换服务");
+                provider_fields(&s, &fields, i)
+            }
+        }
+    });
+}
+fn provider_fields(s: &Rc<settings::Settings>, root: &gtk::Box, i: usize) {
+    clear(root);
+    let id = PROVIDERS[i];
+    let option = gtk::Entry::new();
+    let (title, hint) = match id {
+        "azure" => ("资源名称", "仅填资源名，不含域名"),
+        "openai" => ("转写模型", "gpt-transcribe"),
+        _ => ("APPID", "语音听写（流式版）"),
+    };
+    option.set_placeholder_text(Some(hint));
+    let saved = load();
+    option.set_text(saved[id]["option"].as_str().unwrap_or(if id == "openai" {
+        "gpt-transcribe"
+    } else {
+        ""
+    }));
+    let key = gtk::PasswordEntry::new();
+    let secret = gtk::PasswordEntry::new();
+    let stored = saved[id]["record"].is_string();
+    for input in [&key, &secret] {
+        input.set_show_peek_icon(true);
+        input.set_placeholder_text(Some(if stored {
+            "留空保留原密钥"
+        } else {
+            "请输入密钥"
+        }));
+    }
+    let line = settings::row(title, "");
+    line.append(&option);
+    root.append(&line);
+    let line = settings::row("API Key", "");
+    line.append(&key);
+    root.append(&line);
+    if id == "xfyun" {
+        let line = settings::row("API Secret", "");
+        line.append(&secret);
+        root.append(&line);
+    }
+    let persist = gtk::CheckButton::with_label("长期保存到系统密钥环（默认仅本次登录有效）");
+    persist.set_active(saved[id]["persistent"] == true);
+    root.append(&persist);
+    let actions = h(8);
+    let weak = Rc::downgrade(s);
+    let erase = button("清除此服务密钥", move || {
+        if let Some(s) = weak.upgrade() {
+            spawn(async move {
+                if settings::confirm(
+                    &s.win,
+                    "清除语音密钥",
+                    "清除后需重新填写此服务的密钥，其他服务不受影响。",
+                )
+                .await
+                {
+                    change(s, id, None, false)
+                }
+            })
+        }
+    });
+    erase.set_sensitive(stored);
+    let weak = Rc::downgrade(s);
+    let apply = button("保存并使用", move || {
+        let Some(s) = weak.upgrade() else { return };
+        let credentials = json!({"option":option.text().trim(),"key":key.text().trim(),"secret":secret.text().trim()});
+        change(s, id, Some(credentials), persist.is_active())
+    });
+    apply.add_css_class("primary");
+    erase.add_css_class("danger");
+    actions.append(&apply);
+    actions.append(&erase);
+    root.append(&actions);
+}
+
+#[derive(Default)]
+pub struct Voice(RefCell<Option<Rc<Strip>>>);
+impl Voice {
+    pub fn refresh(&self, app: &gtk::Application, ctl: Control, left: bool) {
+        if let Some(old) = self.0.take() {
+            old.reset();
+            if enabled() {
+                old.place(left);
+                self.0.replace(Some(old));
+                return;
+            }
+            old.win.close()
+        }
+        if enabled() {
+            let strip = Strip::new(app, ctl);
+            strip.place(left);
+            self.0.replace(Some(strip));
+        }
+    }
+    pub fn place(&self, left: bool) {
+        if let Some(strip) = self.0.borrow().as_ref() {
+            strip.place(left)
+        }
+    }
+    pub fn cancel(&self) {
+        if let Some(strip) = self.0.borrow().as_ref() {
+            strip.reset()
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Position {
+    x: f64,
+    y: f64,
+}
+impl Position {
+    fn load() -> Self {
+        let p: Value =
+            serde_json::from_str(&read(config("voice-position.json"))).unwrap_or_default();
+        Self {
+            x: p["x"].as_f64().unwrap_or(0.).clamp(0., 1.),
+            y: p["y"].as_f64().unwrap_or(0.5).clamp(0., 1.),
+        }
+    }
+    fn save(self) {
+        let data = json!({"x":self.x,"y":self.y}).to_string();
+        if gio::File::for_path(config("voice-position.json"))
+            .replace_contents(
+                data.as_bytes(),
+                None,
+                false,
+                gio::FileCreateFlags::PRIVATE | gio::FileCreateFlags::REPLACE_DESTINATION,
+                gio::Cancellable::NONE,
+            )
+            .is_err()
+        {
+            eprintln!("Cannot save voice strip position");
+        }
+    }
+    // Coordinates are fractions of the usable area. Leave the preferred
+    // position untouched when a keyboard, rotation or expanded rail clamps it.
+    fn rect(self, w: i32, h: i32, rw: i32, rh: i32) -> gtk::gdk::Rectangle {
+        let axis = |frac: f64, span: i32, size: i32| {
+            let room = (span - size).max(0);
+            let inset = 12.min(room / 2);
+            ((frac * span as f64).round() as i32 - size / 2).clamp(inset, room - inset)
+        };
+        gtk::gdk::Rectangle::new(axis(self.x, w, rw), axis(self.y, h, rh), rw, rh)
+    }
+}
+#[test]
+fn voice_position_fits_after_rotation_and_expansion() {
+    for (w, h) in [(800, 1212), (1280, 475), (710, 932)] {
+        for y in [0., 0.5, 1.] {
+            let r = Position { x: 1., y }.rect(w, h, 62, 440);
+            assert!(r.x() + r.width() <= w - 12 && r.y() >= 12 && r.y() + r.height() <= h - 12);
+        }
+    }
+}
+
+struct Strip {
+    win: gtk::ApplicationWindow,
+    canvas: gtk::Overlay,
+    pos: Cell<Position>,
+    rail: gtk::Box,
+    mic: gtk::Button,
+    cancel: gtk::Button,
+    keys: gtk::Box,
+    result: gtk::Box,
+    note: gtk::Label,
+    insert: gtk::Button,
+    copy: gtk::Button,
+    capture: RefCell<Option<gio::Subprocess>>,
+    generation: Cell<u64>,
+    canceled: RefCell<Arc<AtomicBool>>,
+}
+impl Strip {
+    fn place(&self, left: bool) {
+        self.win.set_margin(Edge::Left, if left { 100 } else { 6 })
+    }
+    fn new(app: &gtk::Application, ctl: Control) -> Rc<Self> {
+        let win = layer(app, "clover-voice");
+        win.set_resizable(true);
+        for edge in [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom] {
+            win.set_anchor(edge, true);
+        }
+        win.set_exclusive_zone(0);
+        win.set_layer(Layer::Overlay);
+        let canvas = gtk::Overlay::new();
+        let rail = v(4);
+        rail.add_css_class("shelf");
+        rail.add_css_class("voice");
+        rail.set_valign(gtk::Align::Center);
+        let mic = gtk::Button::new();
+        mic.update_property(&[gtk::accessible::Property::Label("语音输入")]);
+        mic.add_css_class("primary");
+        mic.set_cursor_from_name(Some("grab"));
+        rail.append(&mic);
+        let keys = v(4);
+        keys.set_visible(false);
+        for (glyph, name, code) in [
+            ("↑", "向上", 103),
+            ("←", "向左", 105),
+            ("→", "向右", 106),
+            ("↓", "向下", 108),
+            ("⌫", "退格", 14),
+            ("Del", "向前删除", 111),
+            ("↵", "回车", 28),
+        ] {
+            let ctl = ctl.clone();
+            let b = button(glyph, move || ctl.send(Request::Tap(code, 0)));
+            b.set_tooltip_text(Some(name));
+            b.update_property(&[gtk::accessible::Property::Label(name)]);
+            keys.append(&b)
+        }
+        rail.append(&keys);
+        let fold = gtk::Button::new();
+        fold.set_icon_name("pan-down-symbolic");
+        fold.set_tooltip_text(Some("展开或收起按键"));
+        let k = keys.clone();
+        fold.connect_clicked(move |b| {
+            k.set_visible(!k.is_visible());
+            b.set_icon_name(if k.is_visible() {
+                "pan-up-symbolic"
+            } else {
+                "pan-down-symbolic"
+            });
+        });
+        rail.append(&fold);
+        canvas.add_overlay(&rail);
+        let result = v(6);
+        result.add_css_class("panel");
+        result.add_css_class("voice-result");
+        result.set_valign(gtk::Align::Center);
+        let note = label("");
+        note.set_wrap(true);
+        note.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        note.set_max_width_chars(26);
+        let preview = gtk::ScrolledWindow::builder()
+            .child(&note)
+            .width_request(264)
+            .max_content_height(180)
+            .propagate_natural_height(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .build();
+        result.append(&preview);
+        let actions = h(4);
+        let insert = settings::primary("插入");
+        let copy = gtk::Button::with_label("复制");
+        let cancel = gtk::Button::with_label("取消");
+        for b in [&insert, &copy, &cancel] {
+            actions.append(b)
+        }
+        result.append(&actions);
+        canvas.add_overlay(&result);
+        win.set_child(Some(&canvas));
+        let s = Rc::new(Self {
+            win,
+            canvas,
+            rail,
+            pos: Cell::new(Position::load()),
+            mic,
+            keys,
+            result,
+            note,
+            insert,
+            copy,
+            cancel,
+            capture: Default::default(),
+            generation: Cell::new(0),
+            canceled: Default::default(),
+        });
+        let weak = Rc::downgrade(&s);
+        s.mic.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.toggle()
+            }
+        });
+        let weak = Rc::downgrade(&s);
+        s.cancel.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.reset()
+            }
+        });
+        let weak = Rc::downgrade(&s);
+        s.insert.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.insert_text(ctl.clone());
+            }
+        });
+        let weak = Rc::downgrade(&s);
+        s.copy.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.win.clipboard().set_text(&s.note.text());
+                s.reset();
+            }
+        });
+        s.install_drag();
+        s.reset();
+        s.win.set_visible(true);
+        s
+    }
+    fn rail_rect(&self) -> gtk::gdk::Rectangle {
+        let w = self.rail.measure(Horizontal, -1).1;
+        let h = self.rail.measure(Vertical, w).1;
+        self.pos
+            .get()
+            .rect(self.canvas.width(), self.canvas.height(), w, h)
+    }
+    fn install_drag(self: &Rc<Self>) {
+        // A stationary coordinate space avoids feedback from moving a Wayland
+        // surface underneath the gesture. Only the two visible cards take input.
+        let weak = Rc::downgrade(self);
+        self.canvas.connect_get_child_position(move |_, child| {
+            let s = weak.upgrade()?;
+            let r = s.rail_rect();
+            let region = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(
+                r.x(),
+                r.y(),
+                r.width(),
+                r.height(),
+            ));
+            let mut allocation = r;
+            if s.result.is_visible() {
+                let w = s.result.measure(Horizontal, -1).1;
+                let h = s.result.measure(Vertical, w).1;
+                let right = r.x() + r.width() + 8;
+                let x = if right + w + 6 <= s.canvas.width() {
+                    right
+                } else {
+                    (r.x() - w - 8).max(0)
+                };
+                let y = (r.y() + (r.height() - h) / 2).clamp(0, (s.canvas.height() - h).max(0));
+                let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(x, y, w, h));
+                if child == s.result.upcast_ref::<gtk::Widget>() {
+                    allocation = gtk::gdk::Rectangle::new(x, y, w, h);
+                }
+            }
+            if let Some(surface) = s.win.surface() {
+                surface.set_input_region(&region);
+            }
+            Some(allocation)
+        });
+        let drag = gtk::GestureDrag::new();
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let origin = Rc::new(Cell::new((0, 0)));
+        let start = origin.clone();
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_begin(move |g, x, y| {
+            let Some(s) = weak.upgrade() else { return };
+            let r = s.rail_rect();
+            if !r.contains_point(x as i32, y as i32) {
+                g.set_state(gtk::EventSequenceState::Denied);
+                return;
+            }
+            start.set((r.x() + r.width() / 2, r.y() + r.height() / 2));
+        });
+        let weak = Rc::downgrade(self);
+        let moved = Rc::new(Cell::new(false));
+        let moving = moved.clone();
+        drag.connect_drag_update(move |g, dx, dy| {
+            let Some(s) = weak.upgrade() else { return };
+            if !moving.get() {
+                if dx.hypot(dy) < 9. || !g.set_state(gtk::EventSequenceState::Claimed) {
+                    return;
+                }
+                moving.set(true);
+            }
+            let (x, y) = origin.get();
+            let axis =
+                |n: i32, d: f64, span: i32| ((n as f64 + d) / span.max(1) as f64).clamp(0., 1.);
+            s.pos.set(Position {
+                x: axis(x, dx, s.canvas.width()),
+                y: axis(y, dy, s.canvas.height()),
+            });
+            s.canvas.queue_allocate();
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_end(move |_, _, _| {
+            if moved.replace(false) {
+                if let Some(s) = weak.upgrade() {
+                    s.pos.get().save();
+                }
+            }
+        });
+        self.canvas.add_controller(drag);
+    }
+    fn insert_text(self: &Rc<Self>, ctl: Control) {
+        // Rime may commit ASCII preedit after surrounding Chinese characters.
+        // Send the preview in direct mode, then restore the previous input mode.
+        let gen = self.generation.get();
+        let weak = Rc::downgrade(self);
+        self.insert.set_sensitive(false);
+        spawn(async move {
+            let rime = dock::ime("CurrentInputMethod")
+                .await
+                .and_then(|v| v.get::<(String,)>())
+                .is_some_and(|(name,)| name == "rime");
+            let current = || weak.upgrade().filter(|s| s.generation.get() == gen);
+            if current().is_none() {
+                return;
+            }
+            let ready = !rime || dock::ime("Deactivate").await.is_some();
+            let mut sent = false;
+            if let Some(s) = current().filter(|_| ready) {
+                let (tx, rx) = async_channel::bounded(1);
+                ctl.send(Request::Text(s.note.text().into(), tx));
+                sent = rx.recv().await.unwrap_or(false);
+            }
+            if rime && ready {
+                dock::ime("Activate").await;
+            }
+            if let Some(s) = current() {
+                if sent {
+                    s.reset()
+                } else {
+                    s.insert.set_sensitive(true);
+                    s.insert.set_label("重试插入");
+                }
+            }
+        });
+    }
+    fn reset(&self) {
+        self.generation.set(self.generation.get() + 1);
+        self.canceled.borrow().store(true, Ordering::Relaxed);
+        if let Some(p) = self.capture.take() {
+            p.force_exit()
+        }
+        self.mic
+            .set_child(Some(&icon("audio-input-microphone-symbolic", 24)));
+        self.mic
+            .set_tooltip_text(Some("点按开始录音，拖动可移动悬浮条"));
+        self.mic.remove_css_class("recording");
+        self.mic.set_sensitive(true);
+        self.note.set_text("");
+        self.result.set_visible(false);
+        self.insert.set_sensitive(true);
+        self.insert.set_label("插入");
+        self.insert.set_visible(false);
+        self.copy.set_visible(false);
+        self.keys.set_sensitive(true);
+    }
+    fn message(&self, text: &str) {
+        self.note.set_text(text);
+        self.result.set_visible(true)
+    }
+    fn toggle(self: &Rc<Self>) {
+        if let Some(p) = self.capture.take() {
+            self.mic.set_sensitive(false);
+            self.mic.remove_css_class("recording");
+            self.mic
+                .set_child(Some(&icon("content-loading-symbolic", 24)));
+            self.message("识别中…");
+            p.force_exit();
+            return;
+        }
+        self.reset();
+        let cfg = load();
+        if cfg["provider"]
+            .as_str()
+            .is_none_or(|id| !PROVIDERS.contains(&id) || !cfg[id]["record"].is_string())
+        {
+            launch_ui(&["settings", "voice"]);
+            return;
+        };
+        self.mic.set_sensitive(false);
+        self.message("正在读取密钥…");
+        let gen = self.generation.get();
+        let weak = Rc::downgrade(self);
+        spawn(async move {
+            let service = selected(&cfg).await;
+            let Some(s) = weak.upgrade().filter(|s| s.generation.get() == gen) else {
+                return;
+            };
+            s.mic.set_sensitive(true);
+            match service {
+                Ok(service) => s.record(service),
+                Err(msg) => s.message(msg),
+            }
+        });
+    }
+    fn record(self: &Rc<Self>, service: Service) {
+        let args = [
+            "/usr/bin/pacat",
+            "--record",
+            "--raw",
+            "--format=s16le",
+            "--rate=16000",
+            "--channels=1",
+            "--latency-msec=80",
+        ];
+        let Ok(child) = owned_pipe().spawn(&args.map(std::ffi::OsStr::new)) else {
+            self.message("录音服务不可用");
+            return;
+        };
+        let stream = child.stdout_pipe().unwrap();
+        self.capture.replace(Some(child));
+        self.canceled.replace(Arc::new(AtomicBool::new(false)));
+        self.keys.set_sensitive(false);
+        self.mic
+            .set_child(Some(&icon("media-playback-stop-symbolic", 24)));
+        self.mic.add_css_class("recording");
+        self.mic.set_tooltip_text(Some("结束并识别"));
+        self.message("录音中 · 再点或满 30 秒发送");
+        let gen = self.generation.get();
+        let weak = Rc::downgrade(self);
+        later(30000, move || {
+            if let Some(s) = weak
+                .upgrade()
+                .filter(|s| s.generation.get() == gen && s.capture.borrow().is_some())
+            {
+                s.toggle()
+            }
+        });
+        let weak = Rc::downgrade(self);
+        spawn(async move {
+            let mut pcm = Vec::new();
+            loop {
+                let bytes = stream
+                    .read_bytes_future(8192, glib::Priority::DEFAULT)
+                    .await;
+                let Some(s) = weak.upgrade().filter(|s| s.generation.get() == gen) else {
+                    return;
+                };
+                let Ok(bytes) = bytes else {
+                    s.reset();
+                    s.message("录音失败，请重试");
+                    return;
+                };
+                if bytes.is_empty() {
+                    if s.capture.borrow().is_some() {
+                        s.reset();
+                        s.message("无法录音，请检查麦克风");
+                        return;
+                    }
+                    break;
+                }
+                pcm.extend_from_slice(&bytes[..bytes.len().min(MAX_BYTES - pcm.len())]);
+                if pcm.len() == MAX_BYTES && s.capture.borrow().is_some() {
+                    s.toggle()
+                }
+            }
+            let Some(s) = weak.upgrade() else { return };
+            let canceled = s.canceled.borrow().clone();
+            drop(s);
+            let (tx, rx) = async_channel::bounded(1);
+            std::thread::spawn(move || {
+                let _ = tx.send_blocking(service.recognize(&pcm, &canceled));
+            });
+            let reply = rx.recv().await;
+            let Some(s) = weak.upgrade().filter(|s| s.generation.get() == gen) else {
+                return;
+            };
+            s.reset();
+            match reply {
+                Ok(Ok(text)) => {
+                    s.message(&text);
+                    s.insert.set_visible(true);
+                    s.copy.set_visible(true);
+                }
+                Ok(Err(msg)) => s.message(msg),
+                Err(_) => s.message("识别失败，请重试"),
+            }
+        });
+    }
+}

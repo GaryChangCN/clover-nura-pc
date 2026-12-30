@@ -34,7 +34,15 @@ fn open(id: &str) {
             "about:newtab",
         ]),
         "pcmanfm-qt" => launch(&["pcmanfm-qt", "-n"]),
-        "alacritty" => launch(&["/usr/bin/alacritty"]),
+        "alacritty" => {
+            // Older images may receive the Dock before the patched terminal.
+            let local = "/usr/local/bin/alacritty";
+            launch(&[if std::path::Path::new(local).is_file() {
+                local
+            } else {
+                "/usr/bin/alacritty"
+            }])
+        }
         "foot" => launch(&["foot"]),
         "clover-camera" => launch_ui(&["camera"]),
         "clover-settings" => launch_ui(&["settings"]),
@@ -106,52 +114,35 @@ fn action(b: &gtk::Button, cb: impl Fn() + 'static) {
         cb()
     });
 }
-fn clock(t: &gtk::Label) {
-    let Ok(now) = glib::DateTime::now_local() else {
-        return;
-    };
-    t.set_label(&now.format("%H:%M").unwrap());
-    t.set_tooltip_text(Some(&now.format("%Y年%m月%d日").unwrap()));
-    let weak = t.downgrade();
-    later(
-        (60 - now.second() as u64) * 1000 - now.microsecond() as u64 / 1000 + 30,
-        move || {
-            if let Some(t) = weak.upgrade() {
-                clock(&t)
-            }
-        },
-    );
-}
 pub fn toggle_ime(t: &gtk::Label) {
     launch(&["/usr/local/bin/clover-ime", "toggle"]);
     let t = t.clone();
     later(250, move || mode(&t))
 }
+pub async fn ime(method: &str) -> Option<glib::Variant> {
+    let bus = gio::bus_get_future(gio::BusType::Session).await.ok()?;
+    bus.call_future(
+        Some("org.fcitx.Fcitx5"),
+        "/controller",
+        "org.fcitx.Fcitx.Controller1",
+        method,
+        None,
+        None,
+        gio::DBusCallFlags::NO_AUTO_START,
+        500,
+    )
+    .await
+    .ok()
+}
 pub fn mode(t: &gtk::Label) {
     let t = t.clone();
     spawn(async move {
-        let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
-            return;
-        };
-        let cur = bus
-            .call_future(
-                Some("org.fcitx.Fcitx5"),
-                "/controller",
-                "org.fcitx.Fcitx.Controller1",
-                "CurrentInputMethod",
-                None,
-                None,
-                gio::DBusCallFlags::NO_AUTO_START,
-                1200,
-            )
-            .await;
-        t.set_label(
-            match cur.ok().map(|v| v.child_get::<String>(0)).as_deref() {
-                Some("rime") => "中",
-                Some("keyboard-us") => "英",
-                _ => "中/英",
-            },
-        );
+        let cur = ime("CurrentInputMethod").await;
+        t.set_label(match cur.map(|v| v.child_get::<String>(0)).as_deref() {
+            Some("rime") => "中",
+            Some("keyboard-us") => "英",
+            _ => "中/英",
+        });
     });
 }
 fn battery() -> (String, bool) {
@@ -182,10 +173,14 @@ fn status(b: &gtk::Button) {
     b.set_child(Some(&state));
 }
 pub struct Dock {
+    clock: gtk::Label,
+    tick: RefCell<Option<glib::SourceId>>,
+    sleep_watch: RefCell<Option<gio::SignalSubscription>>,
     ctl: Control,
     volume: audio::VolumeKeys,
     behavior: Rc<shelf::Shelf>,
     keys: Rc<keyboard::Keyboard>,
+    voice: voice::Voice,
     tasks: Rc<RefCell<Vec<Task>>>,
     shelf: gtk::Box,
     buttons: [gtk::Button; 4],
@@ -193,6 +188,66 @@ pub struct Dock {
     height: Cell<i32>,
 }
 impl Dock {
+    // One minute-aligned source for both the clock and battery. An off panel
+    // needs neither. Recompute the deadline on wake (monotonic time paused).
+    fn refresh(self: &Rc<Self>, visible: bool) {
+        if let Some(id) = self.tick.take() {
+            id.remove();
+        }
+        if !visible {
+            return;
+        }
+        status(&self.buttons[2]);
+        let Ok(now) = glib::DateTime::now_local() else {
+            return;
+        };
+        self.clock.set_label(&now.format("%H:%M").unwrap());
+        self.clock
+            .set_tooltip_text(Some(&now.format("%Y年%m月%d日").unwrap()));
+        let ms = (60 - now.second() as u64) * 1000 - now.microsecond() as u64 / 1000 + 30;
+        let weak = Rc::downgrade(self);
+        self.tick.replace(Some(glib::timeout_add_local_once(
+            Duration::from_millis(ms),
+            move || {
+                if let Some(d) = weak.upgrade() {
+                    d.tick.take();
+                    d.refresh(true);
+                }
+            },
+        )));
+    }
+
+    fn watch_resume(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        spawn(async move {
+            let Ok(bus) = gio::bus_get_future(gio::BusType::System).await else {
+                return;
+            };
+            let Some(d) = weak.upgrade() else { return };
+            d.sleep_watch.replace(Some(bus.subscribe_to_signal(
+                Some("org.freedesktop.login1"),
+                Some("org.freedesktop.login1.Manager"),
+                Some("PrepareForSleep"),
+                Some("/org/freedesktop/login1"),
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |signal| {
+                    let Some((sleeping,)) = signal.parameters.get::<(bool,)>() else {
+                        return;
+                    };
+                    if let Some(d) = weak.upgrade() {
+                        if sleeping {
+                            d.voice.cancel();
+                            return;
+                        }
+                        d.ctl.send(Request::Resumed);
+                        let visible = d.tick.borrow().is_some();
+                        d.refresh(visible);
+                    }
+                },
+            )));
+        });
+    }
     pub fn new(app: &gtk::Application) -> Rc<Self> {
         let (ctl, events) = wayland::start();
         let win = layer(app, "clover-dock");
@@ -234,31 +289,23 @@ impl Dock {
         quick.set_tooltip_text(Some("快捷设置"));
         quick.connect_clicked(quick_panel);
         shelf.append(&quick);
-        status(&quick);
-        let weak = quick.downgrade();
-        glib::timeout_add_seconds_local(60, move || {
-            if let Some(b) = weak.upgrade() {
-                status(&b)
-            }
-            glib::ControlFlow::Continue
-        });
-        let monitor = gio::NetworkMonitor::default();
-        let b = quick.clone();
-        monitor.connect_network_changed(move |_, _| status(&b));
         let date = gtk::Button::new();
         let text = gtk::Label::new(None);
         text.add_css_class("clock");
-        clock(&text);
         date.set_child(Some(&text));
         date.connect_clicked(calendar);
         shelf.append(&date);
         win.set_child(Some(&shelf));
         let behavior = shelf::Shelf::new(app, &win, &shelf);
         let dock = Rc::new(Self {
+            clock: text,
+            tick: Default::default(),
+            sleep_watch: Default::default(),
             volume: audio::VolumeKeys::new(app),
             behavior,
             ctl,
             keys,
+            voice: Default::default(),
             tasks: Default::default(),
             shelf: group,
             buttons: [start, kb, quick, date],
@@ -283,10 +330,49 @@ impl Dock {
             }
         });
         dock.apply_preferences();
+        dock.reload_voice();
+        let pause = gio::SimpleAction::new("cancel-dictation", None);
+        let weak = Rc::downgrade(&dock);
+        pause.connect_activate(move |_, _| {
+            if let Some(d) = weak.upgrade() {
+                d.voice.cancel()
+            }
+        });
+        app.add_action(&pause);
+        // labwc can deliver frequent keys without loading another GTK process.
+        for (name, command, arg) in [
+            ("power", "power", ""),
+            ("blank", "blank", ""),
+            ("keyboard", "keyboard", ""),
+            ("volume-up", "volume", "up"),
+            ("volume-down", "volume", "down"),
+            ("volume-mute", "volume", "mute"),
+            ("volume-mic", "volume", "mic"),
+        ] {
+            let weak = Rc::downgrade(&dock);
+            let action = gio::SimpleAction::new(name, None);
+            action.connect_activate(move |_, _| {
+                if let Some(d) = weak.upgrade() {
+                    d.action(command, arg);
+                }
+            });
+            app.add_action(&action);
+        }
+        dock.refresh(true);
+        dock.watch_resume();
+        let weak = Rc::downgrade(&dock);
+        gio::NetworkMonitor::default().connect_network_changed(move |_, _| {
+            if let Some(d) = weak.upgrade().filter(|d| d.tick.borrow().is_some()) {
+                status(&d.buttons[2]);
+            }
+        });
         let weak = Rc::downgrade(&dock);
         spawn(async move {
-            while let Ok(tasks) = events.recv().await {
+            while let Ok((tasks, visible)) = events.recv().await {
                 let Some(d) = weak.upgrade() else { break };
+                if visible != d.tick.borrow().is_some() {
+                    d.refresh(visible);
+                }
                 // labwc can minimize a window without GTK reporting suspended.
                 if tasks.iter().any(|t| {
                     t.minimized
@@ -324,11 +410,18 @@ impl Dock {
         }
         dock
     }
+    fn reload_voice(&self) {
+        if let Some(app) = gio::Application::default().and_downcast::<gtk::Application>() {
+            self.voice
+                .refresh(&app, self.ctl.clone(), self.behavior.overlays_left());
+        }
+    }
     fn apply_preferences(self: &Rc<Self>) {
         if !self.behavior.configure() {
             return;
         }
         let side = self.behavior.position().side();
+        self.voice.place(self.behavior.overlays_left());
         self.shelf
             .set_orientation(if side { Vertical } else { Horizontal });
         let quick = &self.buttons[2];
@@ -353,6 +446,7 @@ impl Dock {
             "blank" => self.ctl.send(Request::Blank),
             "idle-timeout" => self.ctl.send(Request::IdleTimeout),
             "keyboard" => self.keys.toggle(),
+            "voice-reload" => self.reload_voice(),
             "apps" => self.buttons[0].emit_clicked(),
             "quick" => self.buttons[2].emit_clicked(),
             "calendar" => self.buttons[3].emit_clicked(),

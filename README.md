@@ -13,6 +13,12 @@
 >
 > **旧卡上的普通软件包更新也可能改写内置 boot。** 样机曾在安装传感器服务时由 apk 触发 mkinitfs 和 boot-deploy，写入了 eMMC。仓库为新镜像添加了禁止自动刷写的覆盖项。旧卡不会自动获得这项保护。[先检查启动安全](docs/release.md#启动安全)。
 
+## v0.4.0-rc.1 候选版 · 电源与响应速度
+
+在「设置 → 显示与外观」里可以关闭默认开启的「空闲时调暗」。电池供电时，默认空闲 1 分钟调暗、3 分钟息屏。选择「永不」会同时停用这两项。手动睡眠位于快捷面板或「全部应用」右上角的「电源」。睡眠暂停应用，网络可能断开，不会锁屏。当前内核仅提供浅休眠，定时唤醒已经实测，实体键唤醒仍待验证。详见[开发版实测](docs/bring-up.md#v040-power-and-startup)。
+
+[语音输入](docs/voice.md)默认关闭。在「设置 → 语音输入」开启「语音悬浮条」后，拖动麦克风即可调整位置，也可以离线使用方向键、退格、向前删除和回车。语音识别需选择讯飞、Azure Speech 或 OpenAI 并填写自己的密钥。点停止或录满 30 秒会把录音上传给所选服务，可能产生费用。
+
 ## v0.3.1 · 蓝牙开关与 Firefox 硬解
 
 本版 [IPA2 内核](kernel/)修复了关闭蓝牙后无法重新开启的问题，保留内置双扬声器和前后摄像头支持。通过桌面入口启动 Firefox，H.264 视频可用高通 Venus 硬件解码。详见[迁移及验收](docs/release.md#v031-构建与维护)。
@@ -88,7 +94,7 @@ flowchart LR
 
 ## 终端开发工具
 
-Dock、Super + Enter 和 OpenCode 使用 Alacritty。按 Super + Shift + Enter 或从菜单打开备用终端 Foot。两者均使用 [12 pt JetBrains Mono](desktop/alacritty.toml)，中文用 Noto Sans Mono CJK SC，命令行图标用 Symbols Nerd Font Mono。桌面普通文字仍使用 Noto Sans SC。个人设置分别放在 `~/.config/alacritty/alacritty.toml` 和 `~/.config/foot/foot.ini`。
+开发版的 Dock、Super + Enter 和 OpenCode 都使用 [Clover 修正版 Alacritty](docs/bring-up.md#alacritty-wayland-presentation)。终端保留 GPU 渲染，提交完整窗口画面，解决流式输出时局部反复回跳的问题。直接在新终端输入 `opencode` 也使用该修正。按 Super + Shift + Enter 或从菜单打开备用终端 Foot。两者均使用 [12 pt JetBrains Mono](desktop/alacritty.toml)，中文用 Noto Sans Mono CJK SC，命令行图标用 Symbols Nerd Font Mono。桌面普通文字仍使用 Noto Sans SC。个人设置分别放在 `~/.config/alacritty/alacritty.toml` 和 `~/.config/foot/foot.ini`。
 
 | 快捷键 | 操作 |
 | --- | --- |
@@ -113,7 +119,7 @@ OpenCode 的 ARM64 musl 可执行文件约 251 MiB，启动无需另外安装 No
 | Wi-Fi | 开关、扫描、连接已保存的网络、HTTPS 访问和断开均已实测 | 重启后自动重连和与 4G 切换 |
 | 4G LTE | v0.3.0 两次启动均通过 SIM 访问 HTTPS。早期 RC1 曾丢失数据接口，见[基带启动记录](docs/release.md#基带启动记录) | 多次冷启动、流量统计、计费提示与路由优先级 |
 | 蓝牙 | v0.3.1 配套 IPA2 内核已实测关闭、开启和搜索。原版 v0.3.0 关掉后请重启平板恢复 | [蓝牙开关实测](docs/bring-up.md#wcn3990-power-cycle)，实体键鼠配对与重连未测 |
-| 电源 | 可读电量与充电状态。通过模拟电源键、空闲息屏、电源菜单重启测试 | 菜单实际关机及特殊重启、实体按键、系统休眠与唤醒 |
+| 电源 | 可读电量与充电状态。实测模拟电源键、空闲息屏、电源菜单重启，开发版通过电池调暗与浅休眠定时唤醒测试 | 菜单实际关机及特殊重启、实体按键唤醒、长时待机 |
 | 声音 | 临时引导后用户确认内置扬声器出声，内置启动后复核播放格式和麦克风电平 | 左右分离、耳机插拔、语音质量 |
 | 相机 | 前后镜头实拍、切换和 960 × 720 PNG 保存通过。息屏后停止取景。可用 Ctrl+Tab 切换镜头、Ctrl+S 拍照 | 画质、方向、持续使用和冷启动 |
 

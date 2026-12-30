@@ -23,6 +23,12 @@
 
 若内置 boot 已经改变，不能假设重启会回到 Android。先确认原机备份和已验证的临时引导方案。不要硬编码 mmcblk 编号，Linux 与 recovery 的枚举可能不同。
 
+## Clover 终端构建
+
+UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码，应用 [Wayland 补丁](../ui/alacritty.patch) 后使用上游 Cargo.lock 构建。升级时一并更新工作流的下载地址、版本校验、摘要和补丁，并重做[实机对照](bring-up.md#alacritty-wayland-presentation)。旧版 UI 产物缺少终端和许可文件，不能用于这版镜像。
+
+镜像保留发行版的 `/usr/bin/alacritty`，桌面和交互式命令使用 `/usr/local/bin/alacritty`。可用 `readlink -f "$(command -v alacritty)"` 核实。回退时先恢复 Dock、labwc 的 rc.xml 和 menu.xml、OpenCode 入口，再移除本版新增的本地 Alacritty.desktop 和用户命令链接，最后移除本地终端程序。不要改动个人终端配置。
+
 ## RC2 内置安装记录
 
 8 英寸 LTE 样机使用 RC2 构建 及本机生成的 IPA2 蓝牙启动镜像。RC1 救援卡在迁移前完成两次冷启动，分别验证了移动数据和蓝牙控制器。安装前已验证原 boot、TWRP 及卡的启动文件。
@@ -40,7 +46,7 @@
 
 1. 整理一批功能，更新 [CHANGELOG](../CHANGELOG.md)。记录上一次已验证的环境，未验证项单列。每次推送不触发构建。
 2. 需要 LTE 时，优先复用同仓库、主分支、人工触发且成功的 [IPA2 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ipa2.yml) 产物。产物过期或修改内核时，先重新运行该工作流。记录 `RUN_ID-ATTEMPT`，例如运行号 12345 的第二次尝试写作 `12345-2`。
-3. 手动运行 [Rust UI 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ui.yml)。编译和单元测试成功后记录 `RUN_ID-ATTEMPT`。同一份产物包含 clover-ui、clover-rotate、clover-wallpaper、clover-lte 和 clover-bt-unblock。四个辅助程序独立运行，不链接 GTK。二进制不包含个人配置。测试用的 layer-shell 库仅供开发机临时验证，镜像通过 apk 安装系统库。
+3. 手动运行 [Rust UI 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ui.yml)。编译和单元测试成功后记录 `RUN_ID-ATTEMPT`。同一份产物包含 clover-ui、clover-rotate、clover-wallpaper、clover-lte、clover-bt-unblock 和 Clover 修正版 Alacritty。四个辅助程序独立运行，不链接 GTK。二进制不包含个人配置。测试用的 layer-shell 库仅供开发机临时验证，镜像通过 apk 安装系统库。
 4. 在 [桌面工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/build.yml) 的 main 分支选择 Run workflow。将上一步的编号填入必填项 `ui_run`。`ipa_run` 留空只生成发行版内核，填写后还会生成同一根分区可用的 IPA2 引导镜像。只需要 Actions 产物时将 `draft_version` 留空。
 5. 创建双内核候选草稿时，将 `draft_version` 设为与 CHANGELOG 二级标题完全相同的标签，例如 `v0.1.0-rc.1`。工作流验证文件与源码提交后生成 **Draft + Pre-release**，不会自动公开。Actions 的普通产物保留三天，草稿附件单独保存。
 6. 新一批优化使用新候选编号，不覆盖上一版的下载文件。实机复测完成后补上实测记录、已知问题和回退方式，经维护者确认再发布。公开前逐项检查许可证、内核对应源码、补丁、构建配置与第三方组件再分发条件。

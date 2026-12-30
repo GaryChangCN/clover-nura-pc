@@ -289,6 +289,12 @@ impl Shelf {
     pub fn size(&self) -> Size {
         self.current.get().unwrap_or_default().size
     }
+    // A pinned shelf already reserves its space via the exclusive zone.
+    pub fn overlays_left(&self) -> bool {
+        self.current
+            .get()
+            .is_some_and(|p| p.position == Position::Left && p.hide)
+    }
     pub fn position(&self) -> Position {
         self.current.get().unwrap_or_default().position
     }

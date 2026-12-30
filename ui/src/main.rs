@@ -21,7 +21,9 @@ mod network;
 mod power;
 mod settings;
 mod shelf;
+mod speech;
 mod tray;
+mod voice;
 mod wayland;
 
 fn main() {

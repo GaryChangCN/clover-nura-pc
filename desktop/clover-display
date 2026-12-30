@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+description="Release the boot splash before TinyDM starts labwc"
+
+depend() {
+    after elogind
+    before tinydm
+}
+
+start() {
+    # An optional splash must never become a hard dependency for login.
+    if command -v plymouth >/dev/null && timeout 1 plymouth --ping; then
+        timeout 2 plymouth quit --retain-splash || ewarn "Plymouth did not release the display"
+    fi
+    return 0
+}

@@ -15,9 +15,9 @@ jobs:
           path: |
             .cargo-cache/registry
             ui/target
-          key: alpine-aarch64-v1-${{ hashFiles('ui/Cargo.*') }}-${{ github.run_id }}
+          key: alpine-aarch64-v1-${{ hashFiles('ui/Cargo.*', 'ui/alacritty.*') }}-${{ github.run_id }}
           restore-keys: |
-            alpine-aarch64-v1-${{ hashFiles('ui/Cargo.*') }}-
+            alpine-aarch64-v1-${{ hashFiles('ui/Cargo.*', 'ui/alacritty.*') }}-
             alpine-aarch64-v1-
       - name: Build native musl binary
         run: |
@@ -40,9 +40,25 @@ jobs:
               readelf -d ../dist/clover-ui | grep NEEDED
               ldd ../dist/clover-ui >/dev/null
               cargo test --locked --release
+
+              # Pin the terminal and its own Cargo.lock to the reviewed source.
+              apk add --no-cache fontconfig-dev freetype-dev patch curl
+              curl --proto "=https" --proto-redir "=https" -fsSL --retry 3 \
+                https://codeload.github.com/alacritty/alacritty/tar.gz/refs/tags/v0.17.0 \
+                -o alacritty-0.17.0.tar.gz
+              sha256sum -c alacritty.sha256
+              tar -xzf alacritty-0.17.0.tar.gz -C /tmp
+              src=/tmp/alacritty-0.17.0
+              patch -d "$src" -p1 -F0 < alacritty.patch
+              cargo build --manifest-path "$src/Cargo.toml" --locked --release \
+                --target-dir /work/ui/target --bin alacritty
+              cp target/release/alacritty ../dist/
+              cp "$src/LICENSE-APACHE" "$src/LICENSE-MIT" ../dist/
+              ../dist/alacritty --version | grep -F "alacritty 0.17.0"
+              ldd ../dist/alacritty >/dev/null
             '
           git rev-parse HEAD:ui >dist/source.tree
-          cd dist && sha256sum clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock libgtk4-layer-shell.so.0 Cargo.lock source.tree > SHA256SUMS
+          cd dist && sha256sum alacritty LICENSE-APACHE LICENSE-MIT clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock libgtk4-layer-shell.so.0 Cargo.lock source.tree > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: clover-ui-${{ github.run_id }}-${{ github.run_attempt }}

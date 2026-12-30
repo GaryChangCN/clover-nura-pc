@@ -320,3 +320,126 @@ The 8-inch LTE tablet booted the candidate from internal userdata, initially wit
 - Settings turned Bluetooth off with confirmation and on directly on each boot. BlueZ reported Powered changing from yes to no to yes. Discovery found four devices during the trial and six after reboot. Closing Settings stopped discovery. The kernel reported two successful QCA initializations per boot with no timeout, blocked task or oops. No pairing was attempted.
 - The installed Clover Firefox launcher opened local muted H.264 videos in disposable profiles. On ordinary boot the RDD decoder reported hardware decoding. V4L2 and Firefox each returned 360 frames for 720p and 240 for 1080p. The Venus interrupt count rose from 5 to 706 to 1242 and runtime power returned to suspended. The trial also returned all 240 frames at 1080p. These are decoder counts. Display drops, other codecs and sustained streaming were not measured.
 - Each camera delivered three frames on each boot without saving images. A direct 960 × 720 rear request timed out during the trial as previously observed. Using the app's input modes worked on both boots (2112 × 1568 rear, 960 × 720 front). A silent stream drove the internal speaker at S16_LE, stereo, 48 kHz. Audible confirmation dates from earlier testing.
+
+## v0.4.0 power and startup
+
+These measurements use the 8-inch LTE tablet on internal userdata, the v0.3.1 IPA2 kernel and a local v0.4.0-dev desktop. The system and boot image were not rebuilt. The screen is at 150% scale. Bluetooth was powered with discovery off, Wi-Fi enabled and disconnected, and mobile data disconnected. USB remained attached for management.
+
+### Startup and controls
+
+| Time from kernel start | v0.3.1 | First test | Second test |
+| --- | ---: | ---: | ---: |
+| labwc process start | 36.73 s | 19.13 s | 19.07 s |
+| Dock process start | 38.41 s | 21.57 s | 21.58 s |
+| TinyDM respawns | 5 | 0 | 0 |
+
+Times come from process start ticks in /proc. They exclude firmware and do not measure the first interactive frame. The old session log showed the DRM device was busy. The OpenRC clover-display service now releases Plymouth before TinyDM. The late Bluetooth worker no longer holds up local.d. Its earliest controller initialization remains at 32 seconds, and the readiness marker and BlueZ power state were checked on both boots. The IPA guard returned to automatic power management.
+
+From the same Wayland session environment, ten sequential clover-dock blank requests with the panel already off took 5.04 s via the previous launcher and 0.32 s via the Dock's exported actions. This measures command completion only. Simulated power, mute and keyboard shortcuts worked after resume. The speaker returned to 55% unmuted. The older Dock also accepted a blank request through the new launcher's compatibility path.
+
+### Power and sleep
+
+For the short power tests, the PM660 charger temporarily reported force-discharge and the battery reported Discharging. Samples use the absolute product of current_now and voltage_now at one-second intervals. With a temporary 60-second blanking timeout, the backlight automatically changed from 1228 to 409 out of 4095 after 30 seconds of inactivity. The averages for samples 4–18 and 34–48 were 2.007 W and 1.531 W respectively. Simulated input restored 1228. The charger was returned to auto and the temporary timeout removed. These are battery gauge estimates for an idle desktop, not battery-life projections.
+
+Panel-off 36-second samples averaged 0.485 W before the changes and 0.515 W after the first development boot. Background activity and time since boot differed. There is no measured panel-off power improvement. The Dock now stops its minute timer during blanking. No CPU frequency policies were exposed, and zram was already active with zstd. Neither voltage limits nor kernel frequency tables were modified.
+
+The kernel only offered s2idle. The RTC interrupt was verified while awake first. Two baseline loginctl trials used 12- and 10-second RTC alarms. The first, with the panel off, logged a stuck mdss_ahb_clk warning. On some wakes the removable card retried signaling voltage for about four seconds before falling back. The same retries occur during boot. The card remained unmounted. The two development boots used the new confirmed Sleep action from the visible desktop with 16- and 48-second alarms. Both showed a successful suspend and resume, unchanged compositor and Dock processes, and a usable display and USB session. The longer test had no display clock warning or card retry on resume. The UI does not set RTC alarms.
+
+Sleep remains manual. The physical power key, extended idle drain, recovery of an active network session and a deeper platform sleep state remain unverified. Do not use automatic system suspend until the clock warning and card behavior are resolved. The test device retains the previous UI, launchers and Bluetooth startup hook under /var/backups. Check their SHA256SUMS before any rollback, remove the clover-display service from the default runlevel when restoring the original startup sequence, and keep boot and recovery unchanged.
+
+### Integrated Dock idle check
+
+With no foreground app, the voice strip disabled and the battery reporting Full, a 63-second panel-off interval on the integrated build left the Dock process at 122 user and 24 system CPU ticks in both samples. RSS stayed at 243,992 KiB. During this interval smaps_rollup showed 166,467 KiB PSS including 152,871 KiB file-backed and 12,520 KiB anonymous. About 110,000 KiB PSS was mapped from libLLVM. A separate GTK test with graphics features disabled still mapped LLVM, which also appears in ldd. Kept the existing Cairo settings. The panel returned to brightness 1228 and there were no audio capture streams. This test measures process activity only.
+
+## v0.4.0 voice input
+
+The ARM64 musl development build linked against the tablet libraries and passed the GTK version check and all 20 clover-ui tests on the device. No kernel, boot, recovery or removable media changes were needed. The pre-voice UI and checksum are saved under /var/backups on the tablet.
+
+A temporary build used its own configuration directory. It replaced the network recognition function with a fixed mixed Chinese and English string and ran the normal GTK controls, Wayland keyboard and pacat capture path. The microphone streamed mono 16 kHz signed 16-bit PCM to memory. One automatic stop delivered 952,320 bytes to the offline stub. Tapping Cancel and blanking via a simulated power key each stopped capture without invoking that stub. The recording stream count returned to zero. No speech API calls were made and no recording was saved.
+
+- A GTK text view and a Foot terminal running a non-executing input sink received the test string. Focus stayed with the target. Left, Delete, Backspace and Return edited the GTK buffer as expected. The Foot result including an explicit Return matched byte for byte.
+- With Rime active, ASCII and Chinese initially arrived in the wrong order. Switching briefly to direct mode and waiting for the compositor before restoring Rime produced three consecutive correct insertions with Chinese mode restored.
+- Checked the collapsed and expanded strip at 150% scale, portrait, landscape, a pinned left Dock and the on-screen keyboard. A pinned Dock reserves space through the compositor. Only a floating left Dock needs an extra inset.
+- Stored synthetic credentials in the unlocked session collection using Settings. Verified private configuration permissions, absence of the synthetic key from the JSON, successful retrieval and removal. The login collection was locked. Persistent unlock and actual provider recognition remain untested.
+
+The installed build uses the regular service code. With no credentials it opened Settings without recording. Removed test credentials and restored portrait orientation, the original Dock settings and the disabled voice default.
+
+### Online dictation check
+
+A later tablet test used the unchanged speech.rs from the installed build in a temporary ARM64 Rust harness. The XFYun streaming dictation endpoint returned the exact sentence “你好，今天阳光很好。” for a 2.35-second synthetic 16 kHz mono PCM clip. Only synthetic audio was sent. Verified the service credentials by reading back the session keyring item, enabled the strip and confirmed it was visible with zero active capture streams. The login collection remained locked. Live microphone-to-provider transcription, Azure Speech and OpenAI were not tested.
+
+### Moving the strip
+
+An isolated configuration and a preview-only test build kept the microphone and provider inactive during gesture tests. The tablet accepted virtual pointer drags in folded and expanded positions and a simulated direct-touch swipe via uinput. A short tap opened configuration with no service selected. Verified portrait, landscape, on-screen keyboard avoidance, restored position after restarting the Dock, clicks through the unoccupied area and a preview opening to the left of a right-aligned rail. The installed build passed all 21 clover-ui tests. Physical finger feel still needs user feedback.
+
+### OpenCode streaming redraw
+
+The tablet ran OpenCode 2.7.0 under Wayland at 150% scaling. Synthetic terminal clears and full repaints alone did not reliably reproduce the symptom. The hosted model reported its free message limit. We used the actual OpenCode TUI with a temporary loopback provider streaming repeated Chinese text in an isolated profile. Its output contained paired synchronized-update sequences (DEC mode 2026) and incremental cursor movements. These group writes but do not guarantee a full redraw.
+
+For comparison, we replayed the same captured synchronized groups in order at 36 ms intervals after priming the screen. Over a 7.35 s window we sampled the same 544 × 104 logical pixel region of repeated text. A return counts a change to a previously observed pixel hash. The separate terminal windows had the same configured font and launch dimensions.
+
+| Emulator | Samples | Changed samples | Returns |
+| --- | ---: | ---: | ---: |
+| Alacritty, normal GPU | 236 | 21 | 17 |
+| Alacritty, software GL requested | 309 | 15 | 13 |
+| Foot | 209 | 0 | 0 |
+
+The measurement covers one region in the compositor, not a physical panel recording. This led to a temporary switch of the OpenCode launcher to Foot, superseded by the Alacritty fix below. Ordinary terminal shortcuts retain Alacritty. Launching the installed desktop entry with an isolated profile started Foot with an OpenCode child. The original Alacritty session was preserved.
+
+### Alacritty Wayland presentation
+
+The dedicated Foot launcher left sessions started from an ordinary Alacritty window on the old path. In [Alacritty 0.17.0](https://github.com/alacritty/alacritty/blob/v0.17.0/alacritty/src/display/mod.rs#L607-L623), the Wayland EGL branch submits a list of damage rectangles. The [Clover patch](../ui/alacritty.patch) swaps the entire already-rendered terminal surface. It leaves the terminal parser, synchronized output, GPU rendering and compositor-wide damage tracking unchanged.
+
+Repeated the OpenCode replay above at 150% scale with 14 × 33 pixel cells. Each sample window ran for 7.3 seconds at the same fixed text region. Alacritty reported FD512 and OpenGL ES 2.0 in every run.
+
+| Sequence | Samples | Changes | Returns |
+| --- | ---: | ---: | ---: |
+| Diagnostic binary, full swap | 212 | 0 | 0 |
+| Same binary, partial swap | 229 | 21 | 17 |
+| Same binary, full swap | 217 | 0 | 0 |
+| Final patch | 218 | 0 | 0 |
+| Alpine package | 227 | 22 | 18 |
+| Final patch | 221 | 0 | 0 |
+
+The diagnostic switch was removed from the installed binary. The comparison isolates the presentation path on this device. It does not determine which component mishandled the rectangles, nor quantify the extra composition cost.
+
+A separate check started OpenCode from an interactive shell in the patched terminal with an isolated profile and the loopback streaming provider. Four consecutive samples totaling 367 frames contained no returns while the response populated and scrolled. The Dock terminal, Super + Enter and the dedicated OpenCode desktop entry all launched the local executable. After loading the stock shell profile, both command names resolved through user-local symlinks to the corresponding binaries in /usr/local/bin. No package-owned terminal file was replaced.
+
+### Alacritty power and streaming performance
+
+Compared Alpine Alacritty 0.17.0 (A) with the installed Clover build (B) in portrait at 150%, 60 Hz, brightness 1228/4095. Both ran on FD512 under labwc with the same configuration, 1197 × 849 pixel terminal surface and 14 × 33 pixel cells. Wi-Fi stayed connected. The PM660 charger temporarily used force-discharge and was returned to auto. Every measured sample showed an active panel and a discharging battery. Power is the mean of |current_now × voltage_now| in watts sampled once per second for the **whole tablet**. CPU percentages come from process ticks with one logical CPU at 100%. PSS includes shared mappings. These are short tests of the installed binaries with different builds, so they cannot isolate the cost of one source line or predict battery life.
+
+**Controlled replay.** The test child initialized the terminal from the captured OpenCode stream, waited 12 seconds, then sent 1,000 synchronized updates in 36 seconds (four passes over 250 updates, 36 ms apart). No write missed its 36 ms interval. Idle means use seconds 5–12. Active means use the last 30 seconds, excluding six seconds of transition. No screen capture or protocol logging ran during power measurement.
+
+| Run | Idle W | Streaming W | Terminal CPU % | labwc CPU % | Terminal PSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1A | 1.952 | 2.295 | 19.5 | 12.4 | 124.1 |
+| 2B | 1.960 | 2.346 | 16.6 | 10.4 | 126.6 |
+| 3B | 1.980 | 2.351 | 16.3 | 9.7 | 126.6 |
+| 4A | 1.959 | 2.316 | 16.2 | 10.1 | 122.9 |
+| 5B | 2.081 | 2.314 | 14.6 | 8.5 | 126.6 |
+| 6A | 2.107 | 2.296 | 18.0 | 11.2 | 124.0 |
+| 7A | 1.949 | 2.302 | 16.9 | 9.9 | 124.1 |
+| 8B | 2.007 | 2.314 | 13.4 | 7.6 | 126.7 |
+
+On replay, A averaged 2.302 W and B averaged 2.331 W (+0.029 W, +1.3%). The idle medians were both 1.95 W. Combined terminal and compositor CPU averaged 28.6% versus 24.3% of one core. Terminal PSS averaged 123.8 versus 126.6 MiB. System MemAvailable averaged 2844 versus 2847 MiB at the end of the runs.
+
+**Live TUI.** OpenCode 2.7.0 ran with an isolated home, standalone server and loopback provider. Each run received the same Chinese Markdown list in 460 chunks paced 66 ms apart. The provider also served OpenCode's concurrent auxiliary request locally. No paid service or internet inference was involved. Measured seconds 7–28 after the first stream began. OpenCode CPU sums its two processes.
+
+| Run | Streaming W | Terminal CPU % | labwc CPU % | OpenCode CPU % | Terminal PSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1B | 2.518 | 16.5 | 10.5 | 99.2 | 126.3 |
+| 2A | 2.527 | 16.6 | 10.5 | 96.3 | 123.6 |
+| 3A | 2.521 | 16.2 | 10.1 | 99.0 | 123.6 |
+| 4B | 2.564 | 16.9 | 10.8 | 97.1 | 126.3 |
+
+During live streaming, mean whole-device power rose from 2.524 to 2.541 W (+17 mW, +0.66%). The B minus A differences in adjacent pairs were −9 and +42 mW, so the short runs do not establish a consistent increase. Terminal CPU averaged 16.43% versus 16.66% of one core. Including labwc gives 26.73% versus 27.30%. OpenCode itself averaged 97.6% versus 98.2%. Terminal PSS averaged 123.6 versus 126.3 MiB (+2.8 MiB using unrounded means).
+
+**Presentation timing.** A separate run with Wayland client tracing enabled sent 500 synchronized updates at each interval per binary. Counted Mesa EGL surface commits during each burst. These include incidental redraws and measure submission cadence only. They cannot establish panel frame rate or input latency.
+
+| Update interval | Build | Commits | Commits/s | Median gap ms | p95 gap ms | Max gap ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 36 ms | A | 506 | 28.12 | 35.98 | 36.92 | 53.30 |
+| 36 ms | B | 506 | 28.12 | 35.97 | 37.15 | 54.49 |
+| 18 ms | A | 500 | 55.54 | 17.98 | 18.80 | 22.99 |
+| 18 ms | B | 500 | 55.54 | 18.00 | 19.01 | 22.01 |
