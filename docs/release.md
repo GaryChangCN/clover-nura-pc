@@ -65,7 +65,7 @@ curl、Git 和 OpenSSH 客户端随 apk 安装，实际版本见 `packages.txt`�
 
 ### 保留数据升级和重刷
 
-开发版的 [clover-data](../ui/src/data.rs) 在离线文件系统之间交接个人数据。现有 eMMC 的 userdata 是单个 ext4，系统与 /home 仍共用空间。逻辑分离不改变 GPT。覆盖 userdata 前必须把私人快照放到独立的受保护 Linux 文件系统上。整盘清空、直接写镜像和丢失快照没有自动恢复保证。
+v0.5.0 的 [clover-data](../ui/src/data.rs) 在离线文件系统之间交接个人数据。现有 eMMC 的 userdata 是单个 ext4，系统与 /home 仍共用空间。逻辑分离不改变 GPT。覆盖 userdata 前必须把私人快照放到独立的受保护 Linux 文件系统上。整盘清空、直接写镜像和丢失快照没有自动恢复保证。
 
 在可信的 ARM64 musl 维护环境使用配套版本的 /usr/local/sbin/clover-data、libgcc 和支持 cp -a 的工具。目标需要带本版构建生成的 /etc/clover-factory.sha256。旧版可以作为来源。不要在正在运行的根目录执行，也不要在 TWRP 中直接运行依赖 musl 的程序。停止所有写入，核对分区、挂载点和容量，旧系统只读挂载，卸载其内部的额外挂载。这里只接受可信、独占、没有其他写入者的离线目录。以下路径均为示例，执行前按本机设备替换。新系统必须是已校验并扩容的独立可写副本，不能与原系统或备份重叠。
 
@@ -73,7 +73,7 @@ curl、Git 和 OpenSSH 客户端随 apk 安装，实际版本见 `packages.txt`�
 - 同一 userdata 保留数据重刷时，在下节第 1 步执行 `clover-data save /mnt/old /private/unique-snapshot` 和 `clover-data verify /private/unique-snapshot`。快照目录须不存在。确认独立根备份、配套 boot 和私人快照均可恢复后，再按下节处理 userdata。第 2 步用 `clover-data restore /private/unique-snapshot /mnt/new` 完成迁回。任一步出错都禁止切换 boot。中断后丢弃未完成的目标副本，重新从原镜像和完好快照开始，或恢复配套根备份与 boot。
 - 仅迁移固定用户 user（UID/GID 10000）的完整 /home/user、该用户的 shadow 记录、NetworkManager 连接、蓝牙和 SSH 主机密钥。保留新版服务账户。Firefox 新旧配置目录、扩展、个人词库、用户 SSH 和登录密钥环都随主目录迁移。请用相同或更新的 Firefox 打开。目标中覆盖个人目录的出厂种子文件不另行合并。额外挂载、外置配置和软链接指向的外部内容须单独备份。
 - 用 SHA-256 复核文件内容、路径、权限、属主和符号链接。套接字不参与，ACL、扩展属性和硬链接拓扑未验证。摘要检测损坏，不能证明来源。快照不是加密容器，包含登录凭据和密钥环，仅存放到本地受保护的加密介质，绝不作为发布文件。恢复前验证出厂摘要、用户身份和目录，校验错误停止，提交途中遇到普通写入错误时尝试撤回已替换文件。不能替代断电回退备份。
-- 第 3 步启动后打开 Firefox，核对个人资料和扩展，复查桌面与词库。按[语音说明](voice.md)解锁登录密钥环。仅本次登录的密钥不迁移，需要长期保存时必须在注销前主动选择。
+- 第 3 步启动后打开 Firefox，核对个人资料和扩展，复查桌面与词库。按[语音说明](voice.md)解锁独立语音密钥环。仅本次登录的密钥不迁移，需要长期保存时必须在注销前主动选择。
 
 ### 直接更新 eMMC
 
@@ -139,6 +139,12 @@ RC1 第一次从 TWRP 经 Fastboot 启动时，内核在第 19 秒收到基带�
 样机从 v0.3.0 迁移。在 TWRP 中卸载旧根分区后，备份 ext4 元数据和已用块，另存用户资料与系统配置。原分区与副本只读检查均报告 15 条孤立 inode 记录。保留原件，在另一份副本上修复并通过只读复检。回退须同时恢复旧根分区和配套 boot，使用前校验本机备份。
 
 写入 userdata 后，在扩容前完整读回并校验 3395 MiB 根镜像。恢复个人资料、账户登录、SSH、蓝牙和网络配置，迁移清单中 5415 个文件摘要均匹配。确认禁止自动刷写 boot 的配置生效。临时引导通过验收后才写入本机专用 boot，完整读回 64 MiB 并逐字节比较。正常重启后重新检查根 UUID、内核和模块、boot、TWRP、两端 GPT 及救援卡状态。详见[实机记录](bring-up.md#v031-internal-boot)。
+
+## v0.5.0 构建与安装
+
+[源码 3d01e94](https://github.com/GaryChangCN/clover-nura-pc/commit/3d01e94909c6ada5d0aaef92da0c5a6e2044ab96) 对应 [桌面组件 52793584634](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52793584634) 和 [完整镜像 52794716251](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52794716251)。沿用 IPA2 构建 52770341771 的第 1 次运行。Actions 附件有保留期限。
+
+校验了附件摘要、SHA256SUMS 和解压后的 ext4 文件系统。镜像包含出厂摘要，禁止自动刷写内核。样机通过增量安装更新 `clover-ui` 和 `clover-data`，两者与完整镜像中的文件逐字节一致。此次没有重写 userdata 或 boot。保留数据重刷在[隔离副本上测试](bring-up.md#v050-internal-update)。
 
 ## v0.4.0 构建与维护
 

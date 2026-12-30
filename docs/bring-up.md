@@ -475,3 +475,11 @@ Fresh private D-Bus sessions unlocked the copied GNOME login keyring (0600, UID/
 Tested the v0.5.0 UI on the tablet at 150% scale. A disposable synthetic multitouch device sent events through labwc to the transparent Wayland layer. A separate GTK window observed two left click pairs, pointer motion, a held press across motion and release, a right click, and six wheel events. The first continuous scrolling implementation delivered no scroll events. Discrete wheel steps worked. Three contacts restored direct touch. While in pointer mode, a direct tap on the input strip opened the keyboard, another closed it and the tray icon exited the mode. Rotation to portrait stopped the mode. After re-enabling it, the next click followed the pointer from (400, 588) to (408, 598). Restored landscape afterwards. These are injected-event tests, not a physical-finger usability assessment.
 
 The tablet also passed the 26 regular UI tests. The isolated voice test ran separately on a fresh D-Bus session. Screenshots in the README show the tablet at logical resolution and include only the desktop, controls, generic application names and wallpaper.
+
+### v0.5.0 internal update
+
+The tablet restarted from internal eMMC after an incremental install of the Actions binaries. The running UI and the installed data tool matched the build artifacts. Both installed files also matched the copies extracted from the checked ext4 image. Boot, recovery and partition table checksums were unchanged. The rescue card was untouched.
+
+Six checks covering Firefox, Fcitx, taskbar preferences, voice configuration and the encrypted voice keyring matched across reboot. The new session initially reported a locked keyring. After manual unlock, the app resolved the saved reference and verified the credentials offline. No audio or API request was sent. A separate restore into a sealed staging tree preserved the profile and keyring. Full-image boot after a destructive reflash remains untested.
+
+After reboot, synthetic touch events exercised pointer mode again. Auto-hide kept the bar accessible until exit. Switching from bottom to side could briefly retain the horizontal battery layout until the next status refresh. The tablet was returned to the bottom bar and direct touch.
