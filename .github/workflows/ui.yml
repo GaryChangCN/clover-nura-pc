@@ -42,14 +42,14 @@ jobs:
               cargo test --locked --release
 
               # Pin the terminal and its own Cargo.lock to the reviewed source.
-              apk add --no-cache fontconfig-dev freetype-dev patch curl
+              apk add --no-cache fontconfig-dev freetype-dev git curl
               curl --proto "=https" --proto-redir "=https" -fsSL --retry 3 \
                 https://codeload.github.com/alacritty/alacritty/tar.gz/refs/tags/v0.17.0 \
                 -o alacritty-0.17.0.tar.gz
               sha256sum -c alacritty.sha256
               tar -xzf alacritty-0.17.0.tar.gz -C /tmp
               src=/tmp/alacritty-0.17.0
-              patch -d "$src" -p1 -F0 < alacritty.patch
+              git -C "$src" apply /work/ui/alacritty.patch
               cargo build --manifest-path "$src/Cargo.toml" --locked --release \
                 --target-dir /work/ui/target --bin alacritty
               cp target/release/alacritty ../dist/
