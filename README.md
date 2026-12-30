@@ -9,7 +9,7 @@
 *来自 8 英寸 LTE 样机的 microSD 开发版，1920 × 1200，缩放 150%。截图早于独立移动数据页、新键盘和 Noto Sans SC 的集成。*
 
 > [!WARNING]
-> 仅适用于 **8 英寸 LTE 版**。Wi-Fi 版和 10 英寸 Plus 的设备树不同。样机已通过 [v0.3.1](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.3.1) 临时引导和 eMMC 普通重启验证。microSD 上保留 v0.1.0-rc.1 救援系统和旧版根分区备份，内置 recovery 保留 TWRP。[早期内置安装记录](docs/release.md#rc2-内置安装记录)只适用于该样机。建议先用 microSD 临时引导，覆盖 userdata 会删除 Android 的应用和用户数据。
+> 仅适用于 **8 英寸 LTE 版**。Wi-Fi 版和 10 英寸 Plus 的设备树不同。样机已通过 [v0.4.0](docs/bring-up.md#v040-internal-boot) 临时引导和 eMMC 普通重启验证。microSD 上保留 v0.1.0-rc.1 救援系统和旧版根分区备份，内置 recovery 保留 TWRP。[早期内置安装记录](docs/release.md#rc2-内置安装记录)只适用于该样机。建议先用 microSD 临时引导，覆盖 userdata 会删除 Android 的应用和用户数据。
 >
 > **旧卡上的普通软件包更新也可能改写内置 boot。** 样机曾在安装传感器服务时由 apk 触发 mkinitfs 和 boot-deploy，写入了 eMMC。仓库为新镜像添加了禁止自动刷写的覆盖项。旧卡不会自动获得这项保护。[先检查启动安全](docs/release.md#启动安全)。
 

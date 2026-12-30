@@ -127,3 +127,11 @@ RC1 第一次从 TWRP 经 Fastboot 启动时，内核在第 19 秒收到基带�
 样机从 v0.3.0 迁移。在 TWRP 中卸载旧根分区后，备份 ext4 元数据和已用块，另存用户资料与系统配置。原分区与副本只读检查均报告 15 条孤立 inode 记录。保留原件，在另一份副本上修复并通过只读复检。回退须同时恢复旧根分区和配套 boot，使用前校验本机备份。
 
 写入 userdata 后，在扩容前完整读回并校验 3395 MiB 根镜像。恢复个人资料、账户登录、SSH、蓝牙和网络配置，迁移清单中 5415 个文件摘要均匹配。确认禁止自动刷写 boot 的配置生效。临时引导通过验收后才写入本机专用 boot，完整读回 64 MiB 并逐字节比较。正常重启后重新检查根 UUID、内核和模块、boot、TWRP、两端 GPT 及救援卡状态。详见[实机记录](bring-up.md#v031-internal-boot)。
+
+## v0.4.0 构建与维护
+
+[镜像 52774441067-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52774441067) 使用 [Rust 52771083974-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52771083974) 和 [IPA2 52770341771-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52770341771)。构建提交为 8595775，正式标签只额外修改了文档和开发约定。候选草稿的八份附件均与 Actions 下载文件的 SHA-256 匹配。公开版提供源码和五份构建与校验文件。设备固件的再分发条件尚未确认。
+
+内置安装从 v0.3.1 迁移。旧系统和离线根分区备份均通过只读检查，保留配套 boot、校准数据和个人资料。TWRP 自动挂载的 userdata 和救援卡先卸载，救援卡设为只读。首次使用 TWRP 自带的 dd 通过管道写入时出现读取错误，完整读回摘要不一致。经临时文件验证后改用 BusyBox dd 和 iflag=fullblock 重新写入。清缓存后完整读回 3395 MiB 与原镜像一致，随后才扩容。迁回的 5531 个文件校验通过。保留新版服务账户，确认禁止自动刷写 boot 的配置生效。
+
+临时启动实测后写入本机专用 boot 并读回完整 64 MiB。普通重启后再次核对 boot、TWRP、GPT、存储身份和内核模块。回退时将旧根分区和旧 boot 配套使用。详见[实测与已知限制](bring-up.md#v040-internal-boot)。

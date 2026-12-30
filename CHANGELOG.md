@@ -4,7 +4,9 @@
 
 ## v0.4.0
 
-[正式版](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.4.0)提供源码、构建记录、软件包清单、内核配置和镜像校验值。完整镜像含第三方设备固件，保留在维护者草稿中。与候选版使用相同的构建输入。详见[构建与安装](docs/release.md#安装与验收)。
+[正式版](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.4.0)提供源码、构建记录、软件包清单、内核配置和镜像校验值。完整镜像含第三方设备固件，保留在维护者草稿中。与候选版使用相同的构建输入。详见[构建与安装](docs/release.md#v040-构建与维护)。
+
+8 英寸 LTE 样机已从 v0.3.1 更新至内置 eMMC，普通重启后 Dock 在内核启动后 19.71 秒启动。Wi-Fi 需主动连接已保存的网络。详见[实测记录](docs/bring-up.md#v040-internal-boot)。
 
 - 缩短桌面启动等待，增加电池供电时空闲调暗和手动浅休眠。睡眠不会锁屏。
 - 新增可拖动的语音输入和按键悬浮条。默认关闭，启用语音识别需自行配置服务凭据。

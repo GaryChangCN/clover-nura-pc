@@ -443,3 +443,17 @@ During live streaming, mean whole-device power rose from 2.524 to 2.541 W (+17 m
 | 36 ms | B | 506 | 28.12 | 35.97 | 37.15 | 54.49 |
 | 18 ms | A | 500 | 55.54 | 17.98 | 18.80 | 22.99 |
 | 18 ms | B | 500 | 55.54 | 18.00 | 19.01 | 22.01 |
+
+## v0.4.0 internal boot
+
+The 8-inch LTE tablet ran kernel 7.4.0-clover-ipa2-52770341771-1 from the matching userdata installation. The first boot used Fastboot to load the device-specific image into memory. The second used a normal reboot from eMMC. The initramfs, kernel modules, ext4 UUID and installed Clover 0.4.0 binary matched the verified build. The boot partition was checked in full, and recovery and both ends of the GPT retained their old digests. The rescue card remained unmounted in Linux.
+
+| From kernel start | Temporary boot | Normal reboot |
+| --- | ---: | ---: |
+| labwc process | 18.54 s | 17.30 s |
+| Dock process | 21.08 s | 19.71 s |
+
+- Both boots exposed the internal speaker (S16_LE stereo at 48 kHz), accepted silent playback and delivered 32,000 bytes from the microphone at 16 kHz mono S16_LE. No recording was saved. Audible output was not reconfirmed.
+- Both boots returned three frames per camera with the app's input modes (front 960 × 720, rear 2112 × 1568). Direct rear capture at 960 × 720 again timed out in the trial. No pictures were kept.
+- Bluetooth was powered with discovery idle. Wi-Fi did not automatically reconnect during either observation window despite a visible saved network. Explicitly activating the existing profile succeeded both times. HTTPS returned 200 bound to wlan0 and separately to clover4g on each boot. Mobile data was disconnected after testing. All three remote processors were running after 120 seconds on the normal boot.
+- On normal boot, a shell in the installed Alacritty resolved alacritty and opencode to /usr/local/bin and reported OpenCode v2.7.0. The Dock's blank and power commands changed DSI-1 from On to Off and back to On without restarting the Dock. This exercised display power only. See the separate [sleep tests](#v040-power-and-startup).
