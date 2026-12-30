@@ -12,4 +12,4 @@
 
 - 变更程序入口时同步核对打包、安装路径、运行依赖、校验清单和会话启动配置。保留禁止自动刷写 boot 的配置及验证。桌面相关改动同时检查[会话规则](../desktop/AGENTS.md)。
 - 镜像校验 Noto Sans SC 字体及 OFL 许可证，禁止嵌入 Mac 系统字体。雾凇版本与摘要见 [rime-ice.py](rime-ice.py)。镜像预生成索引，更新设备时保护用户词库和个人短语。
-- 发布前同步 README、CHANGELOG 和实测状态。需要草稿时使用与 CHANGELOG 一致的候选标签，保留 Draft 和 Pre-release。干净卡实测并获授权后才能公开。逐张检查截图隐私和版本标注。
+- 发布前同步 README、CHANGELOG 和实测状态。需要草稿时使用与 CHANGELOG 一致的候选标签，保留 Draft 和 Pre-release。经授权可直接在 eMMC 上安装验收，空白 microSD 为可选路径。按[安装与验收](../docs/release.md#安装与验收)备份、校验和试启动，保护救援卡。公开发布仍需明确授权。逐张检查截图隐私和版本标注。
