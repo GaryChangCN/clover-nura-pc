@@ -5,6 +5,14 @@ work="$HOME/.local/var/pmbootstrap"
 pmb="$RUNNER_TEMP/pmbootstrap/pmbootstrap.py"
 ports="$work/cache_git/pmaports"
 mkdir -p "$work/cache_git" "$HOME/.config" dist
+mkdir "$RUNNER_TEMP/session"
+docker run --rm -v "$PWD/desktop/session.rs:/src/session.rs:ro" \
+  -v "$RUNNER_TEMP/session:/out" -w /out alpine:edge sh -ec '
+    apk add --no-cache rust gcc musl-dev
+    rustc --edition 2021 --test /src/session.rs -o tests
+    ./tests
+    rustc --edition 2021 -C opt-level=s -C strip=symbols /src/session.rs -o clover-session
+  '
 # Build only the browser's libavcodec. Keep the matching LGPL source,
 # patch and configure options with the image for rebuilds.
 media="$RUNNER_TEMP/venus"
@@ -92,6 +100,7 @@ cp "$RUNNER_TEMP/ui/cloverlte-system-v1.bin" dist/
 cd dist
 {
   echo "ui_run=$UI_RUN"
+  echo "session_sha256=$(sha256sum "$RUNNER_TEMP/session/clover-session" | cut -d' ' -f1)"
   echo "firefox_avcodec_sha256=$(sha256sum "$media/libavcodec.so.63" | cut -d' ' -f1)"
   cat "$RUNNER_TEMP/opencode.build"
   echo "ui_zip_sha256=$(cat "$RUNNER_TEMP/ui/zip.digest")"

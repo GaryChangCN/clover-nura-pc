@@ -26,6 +26,7 @@ mod network;
 mod pdu;
 #[cfg(feature = "experimental-voice")]
 mod phone;
+mod placement;
 mod power;
 mod qrtr;
 mod settings;
@@ -94,16 +95,58 @@ fn main() {
         );
     });
     let dock = RefCell::new(None);
-    let settings = RefCell::new(None);
+    if matches!(id, "org.clover.Dock" | "org.clover.Settings") {
+        app.connect_window_added(|_, win| {
+            win.connect_realize(|win| {
+                let Some(clock) = win.frame_clock() else {
+                    return;
+                };
+                let guard = Rc::new(RefCell::new(None));
+                let start = guard.clone();
+                clock.connect_before_paint(move |_| {
+                    start.replace(placement::during_layout());
+                });
+                clock.connect_after_paint(move |_| {
+                    guard.take();
+                });
+            });
+        });
+    }
+    let settings = Rc::new(RefCell::new(None));
+    if role == "settings" {
+        // Keep loaded libraries briefly, never a closed page or its controls.
+        app.set_inactivity_timeout(20_000);
+        let windows = settings.clone();
+        app.connect_window_removed(move |application, win| {
+            if windows
+                .borrow()
+                .as_ref()
+                .is_some_and(|s: &Rc<settings::Settings>| s.win.upcast_ref::<gtk::Window>() == win)
+            {
+                windows.take();
+                // Release even the reclaimable library pages immediately on
+                // memory-constrained systems. Never retain a window for caching.
+                if !can_keep_settings(&read("/proc/meminfo")) {
+                    application.set_inactivity_timeout(0);
+                }
+            }
+        });
+        let show = gio::SimpleAction::new("show-page", Some(glib::VariantTy::STRING));
+        let weak = app.downgrade();
+        let windows = settings.clone();
+        show.connect_activate(move |_, value| {
+            if let (Some(a), Some(page)) = (weak.upgrade(), value.and_then(|v| v.str())) {
+                show_settings(&a, &windows, page);
+            }
+        });
+        app.add_action(&show);
+    }
     let messages = RefCell::new(None);
     app.connect_command_line(move |a, line| {
         let args = line.arguments();
         let arg = |n: usize| args.get(n).and_then(|x| x.to_str()).unwrap_or("");
         match arg(1) {
-            "settings" => settings
-                .borrow_mut()
-                .get_or_insert_with(|| settings::Settings::new(a))
-                .open(arg(2)),
+            "settings" => show_settings(a, &settings, arg(2)),
             "touch-check" => touch(a),
             "camera" => camera::open(a),
             #[cfg(feature = "experimental-voice")]
@@ -121,6 +164,41 @@ fn main() {
         glib::ExitCode::SUCCESS
     });
     app.run();
+}
+
+fn can_keep_settings(meminfo: &str) -> bool {
+    meminfo
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("MemAvailable:")?
+                .split_whitespace()
+                .next()?
+                .parse::<u64>()
+                .ok()
+        })
+        .is_some_and(|kb| kb >= 512 * 1024)
+}
+
+#[test]
+fn settings_cache_requires_headroom() {
+    assert!(can_keep_settings(
+        "MemFree: 500 kB\nMemAvailable:  524288 kB"
+    ));
+    assert!(!can_keep_settings("MemAvailable: 400000 kB"));
+    assert!(!can_keep_settings("MemFree: 990000 kB"));
+}
+
+fn show_settings(
+    a: &gtk::Application,
+    windows: &RefCell<Option<Rc<settings::Settings>>>,
+    page: &str,
+) {
+    let _placement = placement::during_layout();
+    let window = windows
+        .borrow_mut()
+        .get_or_insert_with(|| settings::Settings::new(a))
+        .clone();
+    window.open(page);
 }
 
 fn h(gap: i32) -> gtk::Box {
@@ -205,6 +283,21 @@ fn launch(args: &[&str]) {
 // Launch the same UI build as the current Dock, including during per-user updates.
 fn launch_ui(args: &[&str]) {
     if let Ok(exe) = std::env::current_exe() {
+        // The installed launcher can activate an existing Settings window without
+        // loading a second copy of GTK. Keep private development builds isolated.
+        if args.first() == Some(&"settings")
+            && std::fs::canonicalize("/usr/local/lib/clover/clover-ui")
+                .as_ref()
+                .ok()
+                == Some(&exe)
+            && std::path::Path::new("/usr/local/bin/clover-settings").is_file()
+        {
+            launch(&[
+                "/usr/local/bin/clover-settings",
+                args.get(1).copied().unwrap_or(""),
+            ]);
+            return;
+        }
         let mut cmd = vec![exe.to_str().unwrap_or("/usr/local/lib/clover/clover-ui")];
         cmd.extend_from_slice(args);
         launch(&cmd);

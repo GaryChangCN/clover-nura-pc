@@ -35,6 +35,8 @@ chroot "$root" tinydm-set-session -f -s /usr/share/wayland-sessions/clover-labwc
 install -d "$root/etc/tinydm.d/env-wayland.d"
 printf '%s\n' 'export WLR_RENDER_NO_EXPLICIT_SYNC=1' > "$root/etc/tinydm.d/env-wayland.d/90-clover-render.sh"
 if grep -q "^seat:" "$root/etc/group"; then chroot "$root" addgroup user seat; fi
+install -Dm755 "$3/session/clover-session" "$root/usr/local/libexec/clover-session"
+chroot "$root" /usr/local/libexec/clover-session --verify
 install -Dm755 desktop/autostart "$root/etc/xdg/labwc/autostart"
 install -Dm644 desktop/50-clover-audio.conf "$root/etc/pipewire/pipewire.conf.d/50-clover-audio.conf"
 install -Dm644 desktop/51-clover-speaker.conf "$root/etc/wireplumber/wireplumber.conf.d/51-clover-speaker.conf"

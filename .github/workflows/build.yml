@@ -59,9 +59,10 @@ jobs:
         if: inputs.ipa_run != ''
         run: |
           mkdir maintenance
-          cp dist/boot-ipa2.img "$RUNNER_TEMP/stability/clover-stability" maintenance/
+          cp dist/boot-ipa2.img "$RUNNER_TEMP/stability/clover-stability" \
+            "$RUNNER_TEMP/session/clover-session" maintenance/
           cd maintenance
-          sha256sum boot-ipa2.img clover-stability > SHA256SUMS
+          sha256sum boot-ipa2.img clover-stability clover-session > SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: inputs.ipa_run != ''
         with:

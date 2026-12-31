@@ -9,7 +9,8 @@ repo = Path(__file__).resolve().parents[1]
 session = (repo / "desktop/autostart").read_text().splitlines()
 assert session.count("/usr/local/bin/clover-dock &") == 1
 assert not any("lxqt-panel" in line for line in session)
-assert session.count("/usr/local/bin/clover-wallpaper &") == 1
+assert session.count("/usr/local/libexec/clover-session &") == 1
+assert not any("pipewire" in line or "clover-wallpaper" in line for line in session)
 assert session.count("/usr/local/bin/clover-rotate start") == 1
 
 boot = Path(sys.argv[1]).read_bytes()

@@ -1,7 +1,6 @@
 #!/bin/sh
-[ -S "$XDG_RUNTIME_DIR/pipewire-0" ] || /usr/bin/pipewire &
+/usr/local/libexec/clover-session &
 /usr/local/bin/clover-rotate start
-/usr/local/bin/clover-wallpaper &
 mako &
 /usr/local/bin/clover-ime start &
 /usr/local/bin/clover-dock &

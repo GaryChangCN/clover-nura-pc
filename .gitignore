@@ -13,6 +13,7 @@
 !/scripts/ffmpeg-venus.flags
 !/desktop/
 !/desktop/autostart
+!/desktop/session.rs
 !/desktop/clover-display
 !/desktop/50-clover-audio.conf
 !/desktop/clover-speaker.conf
