@@ -54,11 +54,23 @@ if [[ "$IPA_RUN" == 52451445706-1 ]]; then
 fi
 if [[ -n "${USB_PORT_RUN:-}" ]]; then
   fetch_ipa_artifact "$USB_PORT_RUN" clover-port usb-port
+  # The previous combined module has the same ABI and source parameter
+  # but can source power into a dual-role dock before sink negotiation.
+  commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${USB_PORT_RUN%-*}/attempts/${USB_PORT_RUN#*-}" --jq .head_sha)
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+  gh api "repos/$GITHUB_REPOSITORY/git/trees/$commit?recursive=1" > usb-source.json
+  for file in kernel/usb/{clover-boost.c,clover-boost.h,clover-sink.c,pdphy-rx.patch,Makefile,build.sh}; do
+    blob=$(jq -er --arg file "$file" '.tree[] | select(.path == $file) | .sha' usb-source.json)
+    if [[ "$blob" != "$(git -C "$GITHUB_WORKSPACE" rev-parse "HEAD:$file")" ]]; then
+      echo "Rebuild usb_port_run for the current $file" >&2
+      exit 1
+    fi
+  done
   for key in release source.txt; do
     unzip -p ipa.zip "$key" > "ipa.$key"
     unzip -p usb-port.zip "$key" | cmp "ipa.$key" -
   done
-  # Only install the opt-in driver. Exclude both test controllers.
+  # Only install the combined driver. Exclude both test controllers.
   unzip -p usb-port.zip clover-pd.ko > clover-pd.ko
   unzip -p usb-port.zip SHA256SUMS | grep -E '^[a-f0-9]{64}  clover-pd\.ko$' | sha256sum -c -
 fi

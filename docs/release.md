@@ -85,7 +85,7 @@ UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码
 1. 整理一批功能，更新 [CHANGELOG](../CHANGELOG.md)。记录上一次已验证的环境，未验证项单列。推送不会触发系统或桌面构建。项目官网由 GitHub Pages 从 main 分支的 docs 目录自动发布。
 2. 需要 LTE 时，优先复用同仓库、主分支、人工触发且成功的 [IPA2 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ipa2.yml) 产物。产物过期或修改内核时，先重新运行该工作流。记录 `RUN_ID-ATTEMPT`，例如运行号 12345 的第二次尝试写作 `12345-2`。
 3. 手动运行 [Rust UI 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ui.yml)。编译和单元测试成功后记录 `RUN_ID-ATTEMPT`。同一份产物包含 clover-ui、clover-rotate、clover-wallpaper、clover-lte、clover-bt-unblock、clover-data、clover-update 和 Clover 修正版 Alacritty。六个辅助程序独立运行，不链接 GTK。二进制不包含个人配置。测试用的 layer-shell 库仅供开发机临时验证，镜像通过 apk 安装系统库。
-4. 在 [桌面工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/build.yml) 的 main 分支选择 Run workflow。将上一步的编号填入必填项 `ui_run`。`ipa_run` 留空只生成发行版内核，填写后还会生成同一根分区可用的 IPA2 引导镜像。如需实验性 USB 支持，在 `ipa_run` 使用启用 `test_usb` 的内核，`usb_port_run` 指定使用该内核 ABI 的驱动。仅当原内核包缺少配套的 USB 设备树时，再用 `usb_tree_run` 指定同源同配置的诊断树。两项 USB 编号均使用 `RUN_ID-ATTEMPT`，构建方法见 [USB 说明](../kernel/usb/README.md)。只需要 Actions 产物时将 `draft_version` 留空。
+4. 在 [桌面工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/build.yml) 的 main 分支选择 Run workflow。将上一步的编号填入必填项 `ui_run`。`ipa_run` 留空只生成发行版内核，填写后还会生成同一根分区可用的 IPA2 引导镜像。如需实验性 USB 支持，在 `ipa_run` 使用启用 `test_usb` 的内核，`usb_port_run` 指定使用该内核 ABI 的驱动。仅当原内核包缺少配套的 USB 设备树时，再用 `usb_tree_run` 指定同源同配置的诊断树。从 v0.8.0 后的构建起，提供 `usb_port_run` 时会核对模块构建提交中的驱动源码，并安装[自动识别入口](../kernel/usb/README.md#自动识别与回退)。两项 USB 编号均使用 `RUN_ID-ATTEMPT`，构建方法见 [USB 说明](../kernel/usb/README.md)。只需要 Actions 产物时将 `draft_version` 留空。
 5. 创建双内核候选草稿时，将 `draft_version` 设为与 CHANGELOG 二级标题完全相同的标签，例如 `v0.1.0-rc.1`。工作流验证文件与源码提交后生成 **Draft + Pre-release**，不会自动公开。Actions 的普通产物保留三天，草稿附件单独保存。
 6. 新一批优化使用新候选编号，不覆盖上一版的下载文件。实机复测完成后补上实测记录、已知问题和回退方式，经维护者确认再发布。公开前逐项检查许可证、内核对应源码、补丁、构建配置与第三方组件再分发条件。
 
@@ -219,6 +219,8 @@ RC1 第一次从 TWRP 经 Fastboot 启动时，内核在第 19 秒收到基带�
 | `ipa_run` | [52921211891-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52921211891)，启用双摄、扬声器和 USB |
 | `usb_tree_run` | [52922331949-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52922331949)，补齐 USB 设备树 |
 | `usb_port_run` | [52930407327-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52930407327)，仅安装可选的 `clover-pd.ko` |
+
+上表所列的旧版 USB 驱动仅适用于复现原版镜像。当前分支请用 [52947296184-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52947296184) 或基于相同驱动源码和对应内核 ABI 的新构建。
 
 v0.7.0 可直接在线更新组件。移动数据开机恢复另需[启动服务](#移动数据启动恢复)。USB 驱动仅随配套 IPA2 镜像提供，默认不加载。[实机验收](bring-up.md#v080-emmc-upgrade)采用保留原有根分区的原地升级，复用同一批内核、设备树、驱动和组件。未将新镜像的整份 ext4 写入样机。
 

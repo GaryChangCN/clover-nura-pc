@@ -12,7 +12,7 @@
 
 ## TODO · USB OTG 与 Hub
 
-**v0.8.0 可选实验驱动。** [临时内核实测](bring-up.md#clover-usb-trial)已验证连接电脑时的 USB 网络、SSH 和充电。配套镜像包含 `clover-pd`，默认不加载，开机仍为外设模式。[试验说明](../kernel/usb/README.md)列出了不同供电方式的验收条件。
+**v0.8.0 可选实验驱动。** [临时内核实测](bring-up.md#clover-usb-trial)已验证连接电脑时的 USB 网络、SSH 和充电。v0.8.0 后的配套构建自动加载 `clover-pd` 检测插拔，接电脑时仍为外设模式。[试验说明](../kernel/usb/README.md)列出了不同供电方式的验收条件。
 
 - [x] **OTG 鼠标**　实验内核上两次切换主机和外设模式。用户确认鼠标可用，接回电脑后 USB 网络、SSH 和自动充电恢复。
 - [ ] **USB 键盘**　[通用键盘回环测试](bring-up.md#usb-keyboard-and-mouse)通过。实物测试时 Hub 下游设备枚举失败，待复测实体键盘和键鼠同时使用。

@@ -49,12 +49,17 @@ if [[ -n "${USB_PORT_RUN:-}" ]]; then
   rel=$(sudo cat "$root/tmp/ipa/release")
   test "$rel" = "$(modinfo -F vermagic "$RUNNER_TEMP/clover-pd.ko" | cut -d' ' -f1)"
   test -z "$(modinfo -F alias "$RUNNER_TEMP/clover-pd.ko")"
+  modinfo -F parmtype "$RUNNER_TEMP/clover-pd.ko" | grep -Fx 'source:bool'
+  test "$(sudo fdtget "$root/tmp/ipa/clover.dtb" /soc@0/usb@a800000 dr_mode)" = otg
   sudo fdtget "$root/tmp/ipa/clover.dtb" /soc@0/usb@a800000 usb-role-switch
   test "$(sudo fdtget "$root/tmp/ipa/clover.dtb" /soc@0/usb@a800000 role-switch-default-mode)" = peripheral
   sudo fdtget "$root/tmp/ipa/clover.dtb" /soc@0/spmi@800f000/pmic@0/typec@1300 compatible | grep -Fx xiaomi,clover-pm660-usb
   sudo install -Dm644 "$RUNNER_TEMP/clover-pd.ko" "$root/usr/lib/modules/$rel/extra/clover-pd.ko"
   sudo chroot "$root" depmod "$rel"
-  sudo chroot "$root" modprobe -S "$rel" -n -v clover-pd | grep -F clover-pd.ko
+  sudo chroot "$root" modprobe -S "$rel" -b -n -v clover-pd source=1 | grep -F 'clover-pd.ko source=1'
+  sudo install -Dm755 kernel/usb/otg-start.sh "$root/etc/local.d/clover-usb.start"
+  sudo chroot "$root" sh -n /etc/local.d/clover-usb.start
+  sudo chroot "$root" test -x /etc/runlevels/default/local
 fi
 sudo cp "$root/tmp/ipa/boot.img" dist/boot-ipa2.img
 sudo cp "$root/tmp/ipa/config" dist/ipa2.config

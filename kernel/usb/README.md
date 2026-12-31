@@ -1,6 +1,24 @@
 # Clover LTE USB 试验
 
-仅用于 8 英寸 LTE 版。v0.8.0 配套 IPA2 镜像包含可选的 `clover-pd.ko`，默认不加载，仍以外设模式连接电脑。组件更新包不更换内核和驱动。不要把实验模块加入生产镜像的自动加载列表。
+仅用于 8 英寸 LTE 版。带配套驱动的新构建通过 [OpenRC 启动入口](otg-start.sh)自动启用插拔检测。v0.8.0 原始镜像已包含配套模块，需要另装启动入口。组件更新包不更换内核和驱动。
+
+## 自动识别与回退
+
+进入桌面后，把普通有线鼠标插到无源 OTG 转接头上，再接入平板即可。接回电脑后会恢复外设模式。普通 OTG 由平板供电，使用期间会阻止系统休眠，使用完请拔下转接头。边充边用仍属实验功能，见[验收依据](#验收依据)。
+
+启动入口只在配套机型、设备树、内核模块和空闲端口上请求 `modprobe -b clover-pd source=1`。插拔检测使用内核中断。连接电脑时不强制切换为 USB 主机。带电扩展坞由 TCPM 处理数据角色协商。原版合并驱动曾把带电扩展坞当作无源外设。自动加载请使用[修订后的驱动](../../docs/bring-up.md#dual-role-dock-regression)，首次检测到下游设备时先留出约一秒供扩展坞提供电源。无需另加 udev 规则、轮询服务或单独加载 `clover-port`。
+
+已安装 v0.8.0 配套 IPA2 内核、上述修订驱动且启用 OpenRC local 服务的设备，可在核对本机模块和[启动安全](../../docs/release.md#启动安全)后，在平板的本仓库根目录执行以下命令。首次加载可能短暂中断 USB 连接。
+
+```sh
+sudo install -m755 kernel/usb/otg-start.sh /etc/local.d/clover-usb.start
+sudo /etc/local.d/clover-usb.start
+readlink -f /sys/bus/platform/devices/800f000.spmi:pmic@0:typec@1300/driver
+sudo cat /sys/module/clover_pd/parameters/source
+cat /sys/class/usb_role/*/role
+```
+
+检查驱动路径以 `/clover-pd` 结尾，`source` 为 `Y`。连接电脑时角色为 `device`，接无源 OTG 鼠标时为 `host`。若要回到手动加载，先安全卸载外接存储并拔下外设，运行 `sudo chmod -x /etc/local.d/clover-usb.start` 后重启。测试其他模块前也应先停用该入口。
 
 ## 构建和回退
 
