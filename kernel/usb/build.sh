@@ -37,8 +37,18 @@ rel=$(cat "$abi/release")
 test "$rel" = "$(make -s kernelrelease)"
 test "${rel#*-clover-ipa2-}" = "$USB_ABI_RUN"
 cp "$abi/Module.symvers" .
-make -j"$(nproc)" M="$GITHUB_WORKSPACE/kernel/usb" modules
-cp ../kernel/usb/clover-port.ko "$abi"/{release,source.txt} "$out/"
+# Link the PHY implementation from precisely this kernel into the test
+# module. All PD messaging and state transitions stay in the kernel stack.
+work="$RUNNER_TEMP/clover-mod"
+mkdir "$work"
+cp ../kernel/usb/{Makefile,clover-port.c,clover-sink.c} "$work/"
+cp drivers/usb/typec/tcpm/qcom/{qcom_pmic_typec.h,qcom_pmic_typec_pdphy.[ch]} "$work/"
+# Drop invalid receive lengths before handing anything to TCPM.
+patch -d "$work" -p1 < ../kernel/usb/pdphy-rx.patch
+make -j"$(nproc)" M="$work" modules
+cp "$work"/{clover-port,clover-pd}.ko "$abi"/{release,source.txt} "$out/"
 cd "$out"
-test "$(modinfo -F vermagic ./clover-port.ko | cut -d' ' -f1)" = "$rel"
-sha256sum clover-port.ko release source.txt > SHA256SUMS
+for module in clover-port clover-pd; do
+  test "$(modinfo -F vermagic "./$module.ko" | cut -d' ' -f1)" = "$rel"
+done
+sha256sum clover-port.ko clover-pd.ko release source.txt > SHA256SUMS

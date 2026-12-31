@@ -1,0 +1,12 @@
+--- a/qcom_pmic_typec_pdphy.c
++++ b/qcom_pmic_typec_pdphy.c
+@@ -329 +329 @@
+-	struct pd_message msg;
++	struct pd_message msg = {};
+@@ -343,0 +344,3 @@
++		regmap_write(pmic_typec_pdphy->regmap,
++			     pmic_typec_pdphy->base + USB_PDPHY_RX_ACKNOWLEDGE_REG, 0);
++		ret = -EMSGSIZE;
+@@ -368 +371 @@
+-	if (!ret) {
++	if (!ret && size == sizeof(msg.header) + pd_header_cnt_le(msg.header) * 4) {
