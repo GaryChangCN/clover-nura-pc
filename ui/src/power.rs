@@ -200,30 +200,18 @@ async fn execute(target: Target) -> Result<(), &'static str> {
             let bus = gio::bus_get_future(gio::BusType::System)
                 .await
                 .map_err(|_| "无法连接系统服务")?;
-            let app = gio::Application::default().filter(|_| method == "Suspend");
-            if let Some(a) = &app {
-                // Allow the compositor to quiesce DSI before MDSS clocks stop.
-                a.activate_action("prepare-sleep", None);
-                glib::timeout_future(Duration::from_millis(450)).await;
-            }
-            let result = bus
-                .call_future(
-                    Some("org.freedesktop.login1"),
-                    "/org/freedesktop/login1",
-                    "org.freedesktop.login1.Manager",
-                    method,
-                    Some(&(true,).to_variant()),
-                    None,
-                    gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-                    120_000,
-                )
-                .await;
-            if result.is_err() {
-                if let Some(a) = app {
-                    a.activate_action("cancel-sleep", None);
-                }
-                return Err("系统未接受请求，请检查正在运行的应用和权限");
-            }
+            bus.call_future(
+                Some("org.freedesktop.login1"),
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                method,
+                Some(&(true,).to_variant()),
+                None,
+                gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+                120_000,
+            )
+            .await
+            .map_err(|_| "系统未接受请求，请检查正在运行的应用和权限")?;
             Ok(())
         }
         Target::Boot(mode) => {

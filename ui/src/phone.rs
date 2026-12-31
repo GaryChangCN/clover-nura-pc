@@ -49,17 +49,23 @@ struct Status {
     call: Option<Call>,
     message: String,
     ready: bool,
+    automatic: bool,
 }
 fn worker(rx: mpsc::Receiver<Action>, tx: async_channel::Sender<Status>) {
     let mut bridge = None;
+    let mut client = None;
     let mut active = false;
     let mut error_count = 0;
     loop {
+        let mut automatic = false;
         let command = if active {
             match rx.recv_timeout(Duration::from_millis(850)) {
                 Ok(cmd) => cmd,
                 Err(RecvTimeoutError::Disconnected) => break,
-                Err(_) => Action::Refresh,
+                Err(_) => {
+                    automatic = true;
+                    Action::Refresh
+                }
             }
         } else if let Ok(c) = rx.recv() {
             c
@@ -67,25 +73,31 @@ fn worker(rx: mpsc::Receiver<Action>, tx: async_channel::Sender<Status>) {
             break;
         };
         let mut warn = None;
+        let changing = !matches!(command, Action::Refresh);
         let result = (|| -> Result<Vec<Call>> {
-            let mut c = Client::connect(9)?;
+            if client.is_none() {
+                client = Some(Client::connect(9)?);
+            }
+            let c = client.as_mut().unwrap();
             let mut prepare = || -> Result<()> {
                 if !wms::voice_registered()? {
                     return Err(std::io::Error::other("IMS 语音未注册"));
                 }
-                bridge = Some(Bridge::open()?);
+                if bridge.is_none() {
+                    bridge = Some(Bridge::open()?);
+                }
                 Ok(())
             };
             let operation = match command {
                 Action::Refresh => Ok(()),
-                Action::Dial(n) => prepare().and_then(|_| tel::dial(&mut c, &n).map(|_| ())),
-                Action::Answer(x) => prepare().and_then(|_| tel::control(&mut c, &x, true)),
-                Action::End(x) => tel::control(&mut c, &x, false),
+                Action::Dial(n) => prepare().and_then(|_| tel::dial(c, &n).map(|_| ())),
+                Action::Answer(x) => prepare().and_then(|_| tel::control(c, &x, true)),
+                Action::End(x) => tel::control(c, &x, false),
             };
             if let Err(e) = operation {
                 warn = Some(format!("操作失败 · {e}"))
             }
-            tel::list(&mut c)
+            tel::list(c)
         })();
         let status = match result {
             Ok(calls) => {
@@ -116,9 +128,12 @@ fn worker(rx: mpsc::Receiver<Action>, tx: async_channel::Sender<Status>) {
                     call,
                     message: warn.unwrap_or_else(|| state.into()),
                     ready,
+                    automatic,
                 }
             }
             Err(_) => {
+                client = None;
+                active |= changing;
                 error_count += 1;
                 if error_count >= 3 {
                     active = false;
@@ -128,6 +143,7 @@ fn worker(rx: mpsc::Receiver<Action>, tx: async_channel::Sender<Status>) {
                     call: None,
                     message: "无法确认通话状态，请刷新".into(),
                     ready: false,
+                    automatic,
                 }
             }
         };
@@ -283,11 +299,13 @@ pub fn open(app: &gtk::Application) {
         let current = current.clone();
         let busy = busy.clone();
         let app = app.clone();
+        let rx = rx.clone();
         move |_| {
             if busy.get() || current.borrow().is_some() {
                 return glib::Propagation::Stop;
             }
             app.remove_action("refresh-call");
+            rx.close();
             glib::Propagation::Proceed
         }
     });
@@ -298,6 +316,9 @@ pub fn open(app: &gtk::Application) {
         while let Ok(s) = rx.recv().await {
             if win.upgrade().is_none() {
                 break;
+            }
+            if s.automatic && busy.get() {
+                continue;
             }
             let incoming = s.call.as_ref().is_some_and(Call::incoming);
             let active = s.call.is_some();

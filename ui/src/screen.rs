@@ -90,7 +90,6 @@ pub(super) struct Screen {
     dim_timer: Option<Timer>,
     pub(super) dimmed: bool,
     auto_off: bool,
-    restore_after_sleep: bool,
     resumed: Option<Instant>,
 }
 
@@ -99,18 +98,9 @@ impl Screen {
         self.on != Some(false)
     }
     pub(super) fn system_resumed(&mut self) {
-        if std::mem::take(&mut self.restore_after_sleep) {
-            self.wake();
-        }
         // The release of the key that woke the system can reach labwc after login1.
         if self.on == Some(true) {
             self.resumed = Some(Instant::now());
-        }
-    }
-    pub(super) fn prepare_sleep(&mut self) {
-        if self.on == Some(true) {
-            self.blank();
-            self.restore_after_sleep = true;
         }
     }
     pub(super) fn new(globals: &GlobalList, q: &QueueHandle<State>, seat: &WlSeat) -> Self {

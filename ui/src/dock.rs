@@ -558,8 +558,6 @@ impl Dock {
         for (name, command, arg) in [
             ("power", "power", ""),
             ("blank", "blank", ""),
-            ("prepare-sleep", "prepare-sleep", ""),
-            ("cancel-sleep", "cancel-sleep", ""),
             ("keyboard", "keyboard", ""),
             ("volume-up", "volume", "up"),
             ("volume-down", "volume", "down"),
@@ -697,8 +695,6 @@ impl Dock {
             "volume" => self.volume.press(arg),
             "power" => self.ctl.send(Request::Power),
             "blank" => self.ctl.send(Request::Blank),
-            "prepare-sleep" => self.ctl.send(Request::Sleep),
-            "cancel-sleep" => self.ctl.send(Request::Resumed),
             "idle-timeout" => self.ctl.send(Request::IdleTimeout),
             "keyboard" => self.keys.toggle(),
             "keyboard-reload" => self.keys.reload(),
