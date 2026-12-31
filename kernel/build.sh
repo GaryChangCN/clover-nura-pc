@@ -18,6 +18,7 @@ scripts/config --set-str LOCALVERSION "-clover-ipa2-${GITHUB_RUN_ID}-${GITHUB_RU
   -d DEBUG_INFO_DWARF5 -e DEBUG_INFO_NONE -e QCOM_BAM_DMA -m QCOM_IPA -m RMNET
 if [[ ${CLOVER_TEST_CPUFREQ:-false} = true ]]; then
   git apply --unidiff-zero ../kernel/sdm660-cpufreq.patch
+  git apply --unidiff-zero ../kernel/clover-mclk-retry.patch
   scripts/config -e QCOM_SPM -m QCOM_CPRH -m ARM_QCOM_CPUFREQ_OSM
 fi
 if [[ ${CLOVER_TEST_CAMERA_SENSORS:-false} = true ]]; then
@@ -188,7 +189,8 @@ if [[ ${CLOVER_TREES_ONLY:-false} = true ]]; then
   exit 0
 fi
 if [[ ${CLOVER_TEST_CPUFREQ:-false} = true ]]; then
-  make -j"$(nproc)" drivers/pmdomain/qcom/cprh.o drivers/cpufreq/qcom-cpufreq-osm.o
+  make -j"$(nproc)" drivers/pmdomain/qcom/cprh.o drivers/cpufreq/qcom-cpufreq-osm.o \
+    sound/soc/codecs/msm8916-wcd-digital.o
 fi
 make -j"$(nproc)" Image.gz modules
 rel=$(make -s kernelrelease)

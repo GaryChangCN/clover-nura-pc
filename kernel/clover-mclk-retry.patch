@@ -1,0 +1,21 @@
+On Clover LTE the digital codec can probe just as Q6AFE becomes
+available. Its first MCLK request may return -EINVAL (DSP 0x16).
+Limit retries to that board and error during probe. Keep the original
+error path for persistent failures. Applies to the GPL-2.0 kernel.
+diff --git a/sound/soc/codecs/msm8916-wcd-digital.c b/sound/soc/codecs/msm8916-wcd-digital.c
+--- a/sound/soc/codecs/msm8916-wcd-digital.c
++++ b/sound/soc/codecs/msm8916-wcd-digital.c
+@@ -1198 +1198,12 @@ static int msm8916_wcd_digital_probe(struct platform_device *pdev)
+-	ret = clk_prepare_enable(priv->mclk);
++	ret = clk_prepare_enable(priv->mclk);
++	if (ret == -EINVAL && of_machine_is_compatible("xiaomi,clover-lte")) {
++		unsigned int delay;
++
++		/* Q6AFE may still reject MCLK just after APR registration. */
++		for (delay = 50; ret == -EINVAL && delay <= 800; delay *= 2) {
++			msleep(delay);
++			ret = clk_prepare_enable(priv->mclk);
++		}
++		if (!ret)
++			dev_info(dev, "MCLK ready after retry\n");
++	}
