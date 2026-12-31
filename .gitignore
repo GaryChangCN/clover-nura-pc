@@ -33,6 +33,7 @@
 !/kernel/config-sdm660
 !/kernel/msft-vendor-unlock.patch
 !/kernel/usb-check.rs
+!/kernel/stability.rs
 !/kernel/usb/
 !/kernel/usb/*.dtsi
 !/kernel/usb/*.c

@@ -644,3 +644,29 @@ The [revised module](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/
 On the next powered dock connection the tablet negotiated a 5 V sink contract, accepted a data role swap and enumerated the USB hub, mouse and Ethernet adapter. The tester confirmed operation. The charger stayed online while the mouse was present. PM660 input samples were 5.00–5.04 V and 0.43–0.63 A, with the battery reporting Full at 97%. No OTG fault or overcurrent interrupt was observed. The controller returned to device mode on reconnecting the Mac, with PD input, USB networking and SSH available. This attachment went directly to sink mode, so it did not exercise the new fallback after an initial Rd/Ra detection. Repeat with different plug orientations, a passive mouse and a lower battery level.
 
 The same dock exposed a USB Billboard device. No USB graphics adapter enumerated. The tablet's active display configuration exposes only the internal DSI panel, with Type-C DP Alt Mode disabled. HDMI output was not tested with a monitor. The installed `udl` and `gud` drivers are potential options for compatible USB graphics devices.
+
+### Clover LTE idle lockup and v0.8.2 mitigation
+
+The previous boot's ramoops console showed ten watchdog hard-lockup reports on CPU 5 over 112 seconds. Multiple stacks were in cpu_idle_poll or tick_check_broadcast_expired. CPU 7 did not respond to four backtrace attempts. Two RCU warnings 73 seconds apart gave the same CPU 5 timer softirq count. RPM interconnect timeouts and an IPA runtime-resume warning followed the first lockup report. The most recent USB port event was nearly three hours earlier. There was no orderly shutdown or final panic message. The next boot replayed the ext4 journal and reported a clean filesystem. The last reset mechanism and original trigger are unknown.
+
+The affected CPUs share the 0,5-7 cluster. Its pwr-power-collapse state stops the local timer, while pwr-retention and WFI remain available. The running kernel uses the arch_mem_timer broadcast device. The [boot guard](stability.md) restricts state2 on that cluster after checking the platform. It leaves the performance cluster untouched. This limits exposure to a suspected failure path and does not establish the cause.
+
+#### Screen-off comparison
+
+An on-device development probe switched PM660 from automatic charging to force-discharge for a single six-window comparison, then restored auto. USB stayed attached. Each window was 44 seconds with the first six samples excluded, one battery current and voltage sample per second, panel DPMS off and negative battery current. The numbers are whole-tablet estimates, rounded to mW. Windows ran in the order A B C C B A with radios unchanged.
+
+| Configuration | Mean mW, first / second | Median mW, first / second |
+| --- | --- | --- |
+| A · original | 491 / 511 | 448 / 442 |
+| B · limit state2 on 5,7 | 484 / 526 | 450 / 493 |
+| C · limit state2 on 0,5,6,7 | 483 / 514 | 460 / 487 |
+
+The chosen cluster policy averaged about 499 mW against 501 mW originally. The medians were higher under C. Short windows, background activity and gauge variance preclude a battery-life claim. Multi-hour idle and repeated daily use remain open.
+
+#### Development installation and wake checks
+
+Nine isolated tests passed on the Mac and again as an ordinary user on the tablet. They cover state selection, unexpected topology, write failure, recovery policy, panic cooldown, stale dumps, private storage, retention and symlink rejection. The development install only added the independent Rust executable and its OpenRC hook. The desktop remained at v0.8.0 with the v0.8.1 USB fixes, and no kernel, boot image or root partition was replaced.
+
+The original console archive matched pstore byte for byte. It was readable only by root, repeated invocation produced no duplicate, and the copy survived a normal reboot after pstore changed. OpenRC applied the settings automatically. All eight CPUs remained online. After startup, state2 usage on CPUs 0,5,6,7 stopped increasing while the other four continued to use deep idle. The existing hard-lockup detector remained enabled with hardlockup_panic=1 and panic=15. No intentional panic, hard lockup or emergency reset was induced.
+
+Two loginctl suspend requests with RTC alarms set for 18 and 28 seconds produced two successful s2idle cycles and zero recorded failures. The first followed manual blanking and reproduced the known mdss_ahb_clk warning. The second started with the display on and logged no new warning. Five additional Dock blank/power cycles passed. Both desktop process IDs were unchanged, the display was on, automatic charging was restored, and USB, Bluetooth, 4G and IMS interfaces were present. Physical key presses, actual mobile data transfer and long idle were not tested here. The previous shutdown still logged three IPA DMA cleanup warnings before a successful reboot.

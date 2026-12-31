@@ -106,6 +106,7 @@ cd dist
   echo "ipa_run=${IPA_RUN:-none}"
   if [[ -n "${IPA_RUN:-}" ]]; then
     echo "ipa_zip_sha256=$(cat "$RUNNER_TEMP/ipa.digest")"
+    echo "stability_sha256=$(sha256sum "$RUNNER_TEMP/stability/clover-stability" | cut -d' ' -f1)"
     if [[ -n "${USB_PORT_RUN:-}" ]]; then
       echo "usb_port_run=$USB_PORT_RUN"
       echo "usb_port_zip_sha256=$(cat "$RUNNER_TEMP/usb-port.digest")"

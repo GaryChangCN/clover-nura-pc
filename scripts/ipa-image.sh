@@ -5,6 +5,20 @@ test "${GITHUB_ACTIONS:-}" = true
 [[ "$IPA_RUN" =~ ^[0-9]+-[0-9]+$ ]]
 root="$RUNNER_TEMP/root"
 mountpoint -q "$root"
+# Compile the boot guard separately from the user-space update slots.
+mkdir "$RUNNER_TEMP/stability"
+docker run --rm -v "$PWD/kernel/stability.rs:/src/stability.rs:ro" \
+  -v "$RUNNER_TEMP/stability:/out" -w /out alpine:edge sh -ec '
+    apk add --no-cache rust gcc musl-dev
+    rustc --edition 2021 --test /src/stability.rs -o tests
+    ./tests
+    rustc --edition 2021 -C opt-level=s -C strip=symbols /src/stability.rs -o clover-stability
+  '
+sudo install -Dm755 "$RUNNER_TEMP/stability/clover-stability" "$root/usr/local/sbin/clover-stability"
+sudo install -Dm755 kernel/stability-start.sh "$root/etc/local.d/clover-stability.start"
+sudo chroot "$root" sh -n /etc/local.d/clover-stability.start
+sudo chroot "$root" /usr/local/sbin/clover-stability --verify
+sudo chroot "$root" test -x /etc/runlevels/default/local
 uuid=$(sudo blkid -s UUID -o value "$1")
 [[ "$uuid" =~ ^[a-f0-9-]{36}$ ]]
 sudo install -d -m 700 "$root/tmp/ipa"
