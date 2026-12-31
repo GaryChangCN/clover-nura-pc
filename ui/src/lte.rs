@@ -1,5 +1,7 @@
 //! LTE session controller for the eight-inch clover LTE. No automatic dialing.
+mod ims;
 mod qmi;
+mod qrtr;
 use std::{
     cell::Cell,
     env, fs,
@@ -222,9 +224,52 @@ fn configure(
     cleanup?;
     Ok(())
 }
+const IMS_LINK: &str = "cloverims";
+fn ims_active() -> bool {
+    Path::new("/sys/class/net/cloverims").exists()
+}
+fn ims_session(events: &glib::MainLoop) -> Result<()> {
+    ip(&[
+        "link",
+        "add",
+        "link",
+        "rmnet_ipa0",
+        "name",
+        IMS_LINK,
+        "type",
+        "rmnet",
+        "mux_id",
+        "2",
+    ])?;
+    let result = (|| -> Result<()> {
+        nm(&["device", "set", IMS_LINK, "managed", "no"])?;
+        // IMS needs IPv6 neighbor discovery, but must never become
+        // the host's default gateway, even in the absence of Wi-Fi.
+        fs::write("/proc/sys/net/ipv6/conf/cloverims/accept_ra_defrtr", "0")?;
+        ip(&["link", "set", IMS_LINK, "mtu", "1420", "up"])?;
+        let (stop, control) = std::os::unix::net::UnixStream::pair()?;
+        let main = events.clone();
+        let worker = std::thread::Builder::new()
+            .name("ims-data".into())
+            .spawn(move || {
+                let result = ims::serve(control);
+                glib::idle_add_once(move || main.quit());
+                result
+            })?;
+        events.run();
+        drop(stop);
+        worker.join().map_err(|_| "IMS service stopped")??;
+        Ok(())
+    })();
+    let cleanup = ip(&["link", "del", IMS_LINK]);
+    result?;
+    cleanup?;
+    Ok(())
+}
 fn session(options: &[String]) -> Result<()> {
     let lock = lock("/run/clover-session.lock")?;
-    if Path::new("/sys/class/net/clover4g").exists()
+    if ims_active()
+        || Path::new("/sys/class/net/clover4g").exists()
         || nm(&["-t", "-f", "NAME", "con"])?
             .lines()
             .any(|l| l == PROFILE)
@@ -245,6 +290,9 @@ fn session(options: &[String]) -> Result<()> {
     }
     ip(&["link", "set", "rmnet_ipa0", "up"])?;
     let result = (|| -> Result<()> {
+        if options.iter().any(|v| v == "--sms-only") {
+            return ims_session(&events);
+        }
         ip(&[
             "link",
             "add",
@@ -336,8 +384,21 @@ fn start(options: &[String]) -> Result<()> {
             let _ = fs::remove_file(PID);
             return Err("连接失败，详见 /run/clover-lte.log".into());
         }
-        if active().unwrap_or(false) {
-            println!("4G 已连接");
+        let sms = options == ["--sms-only"];
+        let connected = if sms {
+            ims_active()
+        } else {
+            active().unwrap_or(false)
+        };
+        if connected {
+            println!(
+                "{}",
+                if sms {
+                    "短信专用连接已开启"
+                } else {
+                    "4G 已连接"
+                }
+            );
             return Ok(());
         }
         sleep(Duration::from_secs(1))
@@ -357,6 +418,7 @@ fn main() -> Result<()> {
     let arg = args.next().unwrap_or_else(|| "status".into());
     let options = args.collect::<Vec<_>>();
     if !options.is_empty()
+        && !(matches!(arg.as_str(), "on" | "session") && options == ["--sms-only"])
         && (!matches!(arg.as_str(), "on" | "session")
             || options
                 .iter()
@@ -375,7 +437,9 @@ fn main() -> Result<()> {
     if arg == "status" {
         println!(
             "{}",
-            if active()? {
+            if ims_active() {
+                "短信专用连接已开启"
+            } else if active()? {
                 "4G 已连接"
             } else {
                 "4G 未连接"
@@ -391,7 +455,12 @@ fn main() -> Result<()> {
     }
     let _guard = lock("/run/clover-lte.lock")?;
     let pid = session_pid();
-    let op = if arg == "toggle" {
+    let op = if arg == "sms-off" {
+        if !ims_active() {
+            return Err("未开启短信专用模式".into());
+        }
+        "off"
+    } else if arg == "toggle" {
         if pid.is_some() {
             "off"
         } else {
@@ -416,8 +485,9 @@ fn main() -> Result<()> {
             }
             Err("断开超时".into())
         }
-        ("off", None) if !active()? => Ok(()),
-        ("on", Some(_)) if active()? => {
+        ("off", None) if !active()? && !ims_active() => Ok(()),
+        ("on", Some(_)) if options == ["--sms-only"] && ims_active() => Ok(()),
+        ("on", Some(_)) if options != ["--sms-only"] && active()? => {
             println!("4G 已连接");
             Ok(())
         }

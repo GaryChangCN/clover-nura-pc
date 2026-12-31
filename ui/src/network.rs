@@ -186,7 +186,7 @@ fn valid(auth: &str, p: &str) -> bool {
         (8..=63).contains(&p.len()) || p.len() == 64 && p.bytes().all(|x| x.is_ascii_hexdigit())
     }
 }
-async fn call(
+pub(super) async fn call(
     path: &str,
     iface: &str,
     method: &str,

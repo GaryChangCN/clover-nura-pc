@@ -16,18 +16,23 @@ mod bluetooth;
 mod camera;
 mod desktop;
 mod dock;
+mod hotspot;
 mod icons;
 mod keyboard;
 mod mouse;
 mod network;
+mod pdu;
 mod power;
+mod qrtr;
 mod settings;
 mod shelf;
+mod sms;
 mod speech;
 mod t9;
 mod tray;
 mod voice;
 mod wayland;
+mod wms;
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--verify") {

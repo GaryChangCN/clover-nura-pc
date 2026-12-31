@@ -23,6 +23,9 @@ ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring","std","tls12"] }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider","rustls-webpki-roots"] }
 tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+qrcode = { version = "0.14.1", default-features = false }
+neli-wifi = { version = "0.6.1", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
 
 [profile.release]
 opt-level = 1

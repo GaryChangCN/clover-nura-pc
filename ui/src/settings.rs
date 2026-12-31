@@ -52,7 +52,19 @@ const CATEGORIES: &[(&str, &str, Art, &str)] = &[
         "mobile",
         "移动数据",
         Art::Mobile,
-        "流量 蜂窝 网络 sim 4g lte",
+        "流量 蜂窝 网络 本机号码 手机号 sim 4g lte",
+    ),
+    (
+        "hotspot",
+        "移动热点",
+        Art::Hotspot,
+        "共享网络 个人热点 热点密码 hotspot tethering",
+    ),
+    (
+        "sms",
+        "短信",
+        Art::Sms,
+        "短消息 收件箱 消息 发送 本机号码 手机号 sms messages",
     ),
     (
         "system",
@@ -512,6 +524,8 @@ impl Settings {
             "desktop" => desktop::page(self, &self.page),
             "bluetooth" => bluetooth::page(self, &self.page),
             "network" => network::page(self, &self.page),
+            "hotspot" => hotspot::page(self, &self.page),
+            "sms" => sms::page(self, &self.page),
             "mobile" => mobile(self, &self.page),
             "about" => about::page(self, &self.page),
             "system" => {
@@ -879,6 +893,8 @@ fn mobile(s: &Page, page: &gtk::Box) {
         line.append(value);
         add_row(&overview, &line)
     }
+    sms::number_row(&overview);
+    sms::mode_row(s, &overview, "mobile");
     let prefs: Value = serde_json::from_str(&read(config("mobile.json"))).unwrap_or_default();
     let metered = gtk::Switch::new();
     let prefer = gtk::Switch::new();
@@ -979,8 +995,11 @@ fn mobile(s: &Page, page: &gtk::Box) {
             .flatten();
             s.lock(false);
             let active = Path::new("/sys/class/net/clover4g").exists();
+            if code == Some(0) && active != on {
+                s.open("mobile");
+                return;
+            }
             s.message(match code {
-                Some(0) if active != on => "",
                 Some(126) => "已取消验证",
                 Some(127) => "管理员验证失败，请检查本机权限",
                 _ if on => "未确认断开，请检查移动数据状态",
@@ -993,13 +1012,16 @@ fn mobile(s: &Page, page: &gtk::Box) {
         let on = path.exists();
         let ready = Path::new("/sys/class/net/rmnet_ipa0").exists()
             && Path::new("/usr/local/sbin/clover-lte").exists();
-        toggle.set_sensitive(on || ready);
+        let sms = Path::new("/sys/class/net/cloverims").exists();
+        toggle.set_sensitive(!sms && (on || ready));
         toggle.set_label(if on {
             "关闭移动数据"
         } else {
             "开启移动数据"
         });
-        state.set_label(if on {
+        state.set_label(if sms {
+            "短信专用"
+        } else if on {
             "4G 已连接"
         } else if !ready {
             "基带尚未就绪"

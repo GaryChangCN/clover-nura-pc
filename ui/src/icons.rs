@@ -39,6 +39,8 @@ pub enum Art {
     Wallpaper,
     Bluetooth,
     Wifi,
+    Hotspot,
+    Sms,
     Mobile,
     Launcher,
     Folder,
@@ -106,6 +108,29 @@ impl Art {
                 c.line_to(24., 12.);
                 c.line_to(11., 24.);
                 let _ = c.stroke();
+            }
+            Art::Sms => {
+                rounded(c, 2., 4., 32., 24., 7., 0x157cbd);
+                c.move_to(8., 26.);
+                c.line_to(8., 33.);
+                c.line_to(17., 26.);
+                let _ = c.fill();
+                for x in [10., 18., 26.] {
+                    rounded(c, x - 2., 14., 4., 4., 2., 0xffffff);
+                }
+            }
+            Art::Hotspot => {
+                color(c, 0x1763c6);
+                c.arc(18., 18., 3.6, 0., std::f64::consts::TAU);
+                let _ = c.fill();
+                c.set_line_cap(LineCap::Round);
+                c.set_line_width(2.8);
+                for r in [9., 15.] {
+                    for angle in [0., std::f64::consts::PI] {
+                        c.arc(18., 18., r, angle - 0.88, angle + 0.88);
+                        let _ = c.stroke();
+                    }
+                }
             }
             Art::Wifi => {
                 color(c, 0x087dbb);
@@ -236,6 +261,7 @@ pub fn application(id: &str, symbol: &str, size: i32) -> gtk::Widget {
         "alacritty" | "opencode" | "foot" => Art::Terminal,
         "clover-settings" => Art::Settings,
         "clover-camera" => Art::Camera,
+        "clover-sms" => Art::Sms,
         _ => {
             let image = icon(symbol, size);
             if !gtk::IconTheme::for_display(&image.display()).has_icon(symbol) {

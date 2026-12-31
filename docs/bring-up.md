@@ -509,3 +509,25 @@ The existing sshd listened on both wildcard addresses. A pinned public-key sessi
 After rebooting into v0.6.1, the tablet could dial and access HTTPS but the stock helper rejected disconnect. The process command line used the stable launcher path while Linux reported the resolved slot B executable. The fix recognizes the original installation and both slot paths, including replaced executables. It still requires a root-owned process with the expected launcher and session argument.
 
 Three tests passed on the ARM64 tablet. A staged controller signaled the old session to shut down cleanly before replacing the active helper. The locally built fix passed the Settings backend's off/on sequence, repeated off and on requests, and two toggle commands. Disconnect removed the interface, profile and PID file. Reconnecting created one session and HTTPS bound to clover4g returned 200. The graphical authentication dialog was not tested. The tablet was left connected. This fix is separate from the published v0.6.1 package.
+
+## v0.7.0 mobile services
+
+Development components were cross-compiled for aarch64-musl on macOS and tested on the 8-inch LTE tablet in the v0.6.1 desktop session. The system image and boot partitions were unchanged.
+
+### Mobile hotspot
+
+NetworkManager activated a protected AP using IPv4 sharing on wlan0. The phone saw the 5 GHz AP but could not join during the first trial. On 2.4 GHz channel 6 with WPA2/CCMP, DHCP and forwarded traffic were observed. The tester confirmed joining and browsing from the phone. With no associated stations, the taskbar closed the hotspot after about ten minutes. The 5 GHz setting remains experimental. This does not establish whether the channel, client or firmware caused the first failure.
+
+### SMS and voice registration
+
+The modem exposed WMS over QRTR node 0. Its default route for ordinary text messages was transfer-only. WMS accepted event registration and both tagged inbox queries. DMS returned no number on this card, but an EF_MSISDN read through the USIM application succeeded. The UI reads the number on demand. Diagnostics exclude subscriber numbers and message content.
+
+With only the internet bearer, NAS reported LTE packet service and detached CS. WMS was locally ready but NAS reported no LTE SMS domain. A message sent by the tester did not appear in local history or either modem inbox. Binding IMSA and IMS Settings clients to the primary subscription was necessary to query their status. All three settings for registration, SMS and voice were enabled, yet IMSA reported no registration.
+
+A temporary Rust implementation of the [IMS Data protocol](https://gitlab.postmarketos.org/modem/81voltd) received a request for an IPv6 IMS connection from the modem. With the internet session stopped, a single dedicated bearer on mux 2 obtained an IPv6 address. After reporting it to the modem, IMSA indicated full registration, SMS and voice service. NAS indicated SMS over IMS. Stopping the bearer cleared registration. Reconnecting ordinary data restored HTTPS on clover4g. No permanent radio, SIM or carrier settings were changed.
+
+The integrated clover-lte controller now supports an exclusive SMS mode. The seven test binaries passed 47 automated tests on the tablet, including 35 desktop tests and 5 LTE tests. The data handoff test used a separate temporary directory. The UI test binary also has four explicitly ignored checks. The SIM reader, WMS and telephony checks were run separately. The controller rejected starting either bearer while the other was active. A router advertisement initially caused Linux to add an unwanted IPv6 default route. Disabling host IPv6 entirely delayed registration. Suppressing only the default router on cloverims preserved neighbor discovery, with full registration and zero IMS default routes. The UI showed both registered and unavailable states. After SMS mode stopped, the LTE internet session returned HTTP 200 over HTTPS. Switching through the graphical authorization prompt was not tested.
+
+The initial SMS was sent before registration and did not appear during the later test windows. No inbound text or outgoing delivery was verified. A retest requires a new ordinary SMS while registered. The single WDS session rule in [kernel/AGENTS.md](../kernel/AGENTS.md) precludes concurrent mobile internet and IMS in this build.
+
+VOICE Get All Call Info succeeded. Only MultiMedia1 and MultiMedia2 PCM devices were present. No working bidirectional call audio path has been demonstrated. The next voice checks are call signalling and device-specific audio routing, including whether the [q6voiced](https://gitlab.com/postmarketOS/q6voiced) approach applies. No call was placed.

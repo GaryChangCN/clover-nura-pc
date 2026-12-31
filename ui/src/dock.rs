@@ -19,6 +19,7 @@ fn app_info(id: &str) -> (&str, &str) {
         "opencode" => ("OpenCode", "utilities-terminal-symbolic"),
         "alacritty" => ("Alacritty", "utilities-terminal-symbolic"),
         "pcmanfm-qt" => ("文件", "folder"),
+        "clover-sms" => ("短信", "mail-unread-symbolic"),
         "clover-camera" => ("相机", "camera-photo"),
         "clover-settings" => ("设置", "preferences-system-symbolic"),
         "nm-connection-editor" => ("网络连接", "network-wireless"),
@@ -44,6 +45,7 @@ fn open(id: &str) {
             }])
         }
         "foot" => launch(&["/usr/bin/foot"]),
+        "clover-sms" => launch_ui(&["settings", "sms"]),
         "clover-camera" => launch_ui(&["camera"]),
         "clover-settings" => launch_ui(&["settings"]),
         _ => {
@@ -287,6 +289,8 @@ impl Dock {
         });
     }
     pub fn new(app: &gtk::Application) -> Rc<Self> {
+        hotspot::watch();
+        sms::listen();
         let (ctl, events) = wayland::start();
         let win = layer(app, "clover-dock");
         let shelf = h(4);
@@ -583,6 +587,7 @@ impl Dock {
             "keyboard-reload" => self.keys.reload(),
             "touch" => self.mouse.set_active(false),
             "mouse" => self.mouse.set_active(true),
+            "hotspot-watch" => hotspot::watch(),
             "voice-reload" => self.reload_voice(),
             "apps" => self.buttons[0].emit_clicked(),
             "quick" => self.buttons[2].emit_clicked(),
@@ -933,7 +938,12 @@ fn quick_panel(b: &gtk::Button) {
             "rotate",
             !auto,
         ),
-        ("声音", "audio-volume-high-symbolic", "audio", false),
+        (
+            "移动热点",
+            "network-wireless-hotspot-symbolic",
+            "hotspot",
+            hotspot::running(),
+        ),
         ("息屏", "weather-clear-night-symbolic", "blank", false),
     ]
     .into_iter()
@@ -979,6 +989,10 @@ fn quick_panel(b: &gtk::Button) {
         "{pct}% {}",
         if charging { "充电中" } else { "" }
     )));
+    let sound = gtk::Button::from_icon_name("audio-volume-high-symbolic");
+    sound.set_tooltip_text(Some("声音设置"));
+    action(&sound, || launch_ui(&["settings", "audio"]));
+    bar.append(&sound);
     let prefs = gtk::Button::new();
     prefs.set_child(Some(&icons::Art::Settings.widget(24)));
     prefs.set_tooltip_text(Some("设置"));
@@ -1037,6 +1051,7 @@ fn apps(b: &gtk::Button, width: i32, height: i32, side: bool, recent: &[String])
     let mut ids = PINS.map(str::to_string).to_vec();
     ids.push("clover-settings".to_string());
     ids.push("clover-camera".to_string());
+    ids.push("clover-sms".to_string());
     let pinned = ids.len();
     let mut all = gio::AppInfo::all();
     all.sort_by_key(|a| a.display_name());
