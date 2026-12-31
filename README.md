@@ -15,7 +15,7 @@
 - **浏览与开发**　Firefox 使用 GPU 渲染，已实测[本地 720p 和 1080p H.264 硬解](docs/bring-up.md#firefox-venus-h264)。默认终端为 Foot，另有 Alacritty、Git、htop、[OpenSSH](docs/usage.md#远程登录) 和 OpenCode 命令行。
 - **个人数据迁移**　日常桌面更新沿用原主目录。重刷前可用 [clover-data](docs/release.md#保留数据升级和重刷) 离线备份文件、Firefox 配置和密钥环，校验后迁回新系统。
 
-[常用快捷键](docs/usage.md#快捷键) · [硬件支持范围](docs/usage.md#硬件支持范围) · [实机测试记录](docs/bring-up.md)
+[常用快捷键](docs/usage.md#快捷键) · [硬件支持范围](docs/usage.md#硬件支持范围) · [实机测试记录](docs/bring-up.md) · [开发路线图](docs/roadmap.md)
 
 ## 开始使用
 
