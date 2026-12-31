@@ -125,7 +125,6 @@ pub struct Shelf {
     hide_button: gtk::Button,
     current: Cell<Option<Preferences>>,
     pointer: Cell<bool>,
-    held: Cell<bool>,
     touching: Cell<bool>,
     timer: RefCell<Option<glib::SourceId>>,
     hover: Cell<u64>,
@@ -166,7 +165,6 @@ impl Shelf {
             edge,
             current: Cell::new(None),
             pointer: Cell::new(false),
-            held: Cell::new(false),
             touching: Cell::new(false),
             timer: Default::default(),
             hover: Cell::new(0),
@@ -296,28 +294,13 @@ impl Shelf {
     pub fn size(&self) -> Size {
         self.current.get().unwrap_or_default().size
     }
-    // A pinned shelf already reserves its space via the exclusive zone.
-    pub fn overlays_left(&self) -> bool {
-        self.current
-            .get()
-            .is_some_and(|p| p.position == Position::Left && p.hide)
+    pub fn visible_preferences(&self) -> Option<Preferences> {
+        self.current.get().filter(|_| self.win.is_visible())
     }
     pub fn position(&self) -> Position {
         self.current.get().unwrap_or_default().position
     }
-    pub fn keep_visible(self: &Rc<Self>, held: bool) {
-        self.held.set(held);
-        self.hide_button.set_sensitive(!held);
-        if held {
-            self.show()
-        } else {
-            self.arm(1800)
-        }
-    }
     fn dismiss(&self) {
-        if self.held.get() {
-            return;
-        }
         self.cancel();
         self.pointer.set(false);
         self.touching.set(false);
@@ -392,7 +375,6 @@ impl Shelf {
         self.cancel();
         if !self.current.get().is_some_and(|c| c.hide)
             || !self.win.is_visible()
-            || self.held.get()
             || self.pointer.get()
             || self.touching.get()
         {

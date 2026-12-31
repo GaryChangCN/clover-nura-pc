@@ -81,10 +81,15 @@ window.settings.maximized {border-radius:0;}
 .shelf, popover > contents {background:#f6f9ff; border:1px solid #d7e3f2;
  border-radius:16px; padding:5px; box-shadow:0 2px 4px alpha(#132a43,.14);color:#1a304c;}
 .shelf button {min-height:48px;min-width:36px;padding:0 5px;border-radius:11px;}
-.voice > button {padding:0 4px;}
-.voice button {font-size:18px; min-width:40px; min-height:44px;}
+
+.shelf.voice button {font-size:17px; min-width:42px; min-height:42px; padding:0; border-radius:10px;}
+.shelf.voice {background:#f5f9ff; border-radius:14px; padding:2px;}
+.shelf.voice button.control-grip {min-width:42px;}
+.shelf.voice.folded {border-radius:26px; padding:3px;}
+.shelf.voice.folded button.control-grip {border-radius:22px;}
+.voice.folded button.control-grip:not(.primary) {color:#1659af; background:#e1edff;}
 .voice-result {border:1px solid #d7e3f2; box-shadow:0 2px 4px alpha(#132a43,.14);}
-.voice button.recording {background:#ba302b;color:white;}
+.shelf .input-controls button.recording {background:#ba302b;color:white;}
 .shelf .active {background:#e0edff;}
 .shelf .mark {min-height:3px;border-radius:3px; background:#7290ac;}
 .shelf .active .mark {background:#1763c6;}
@@ -155,7 +160,7 @@ popover .month button {padding:0;min-width:44px;min-height:40px;}
 .side-dock .shelf .stacked {font-size:13px;}
 .side-dock .shelf button {padding:0 4px;}
 .shelf button.collapse {color:#486383;}
-.shelf.dock-bar {padding:4px 8px; background:linear-gradient(to right,#e4eefb,#f3f6fb,#e9effa);
+.shelf.dock-bar {padding:4px 8px; background:linear-gradient(to right,#e8f0fb,#f3f6fb,#e9f0fa);
  border-radius:0; border:0; border-top:1px solid alpha(white,.95); box-shadow:none;}
 .shelf.dock-bar.compact {padding:3px 6px;}
 .shelf.dock-bar.large {padding:5px 8px;}
@@ -165,9 +170,16 @@ popover .month button {padding:0;min-width:44px;min-height:40px;}
 .dock-bar button.active {background:alpha(white,.86); box-shadow:0 1px 2px alpha(#253d58,.13);}
 .dock-bar .mark {background:#758297;}
 .dock-bar .active .mark {background:#1763c6;}
-.dock-bar .clock {font-size:13px; font-weight:400; min-width:80px;}
+.dock-bar .clock {font-size:15px; font-weight:500; min-width:48px;}
+.shelf .input-controls button {min-width:44px; padding:0; border-radius:8px;}
+.shelf.voice .input-controls button {min-width:42px;}
+.shelf.voice .input-controls button.edit-toggle {min-width:36px;}
+.shelf button.mouse-mode {color:#253d58;}
+.dock-bar .cellular {font-size:14px; font-weight:650; letter-spacing:-0.4px;}
+.dock-bar button.collapse image { -gtk-icon-size:16px; }
+.dock-bar button.collapse {color:#485e75;}
+.dock-bar button.date-time {padding:0 4px;}
 .side-dock .dock-bar .clock {min-width:44px;}
-.dock-bar .percentage {font-size:13px; font-feature-settings:"tnum"; font-weight:400;}
 .dock-bar button.quick-status {padding:0 8px;}
 .side-dock .dock-bar button.quick-status {padding:0 4px;}
 .dock-bar .ime {font-size:15px; color:#202a36; font-weight:500;}
@@ -194,8 +206,8 @@ popover .app-menu .heading, popover .app-menu .section {font-size:16px; font-wei
 popover .app-menu .recent {padding:10px 24px;}
 popover .app-menu .recent button {padding:0 10px;}
 
-.dock-bar button.mouse-mode:checked {background:#1763c6; color:white;}
-.dock-bar button.mouse-mode:checked:hover {background:#1153ac;}
+.shelf .input-controls button.selected, .shelf button.mouse-mode:checked {background:#1763c6; color:white;}
+.shelf .input-controls button.selected:hover, .shelf button.mouse-mode:checked:hover {background:#1153ac;}
 
 /* Messages */
 .messages .settings-page button.conversation {padding:12px 14px; min-height:52px; border-radius:10px;}

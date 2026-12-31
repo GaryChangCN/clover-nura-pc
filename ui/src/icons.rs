@@ -31,6 +31,12 @@ fn rounded(c: &Context, x: f64, y: f64, w: f64, h: f64, r: f64, tint: u32) {
     c.close_path();
     let _ = c.fill();
 }
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Supply {
+    Battery,
+    External,
+    Charging,
+}
 #[derive(Clone, Copy)]
 pub enum Art {
     Display,
@@ -47,7 +53,7 @@ pub enum Art {
     Terminal,
     Settings,
     Camera,
-    Power(u8, bool),
+    Power(u8, Supply),
 }
 impl Art {
     fn draw(self, c: &Context) {
@@ -217,7 +223,7 @@ impl Art {
                 }
                 rounded(c, 15., 15., 4., 4., 2., 0xb2edff);
             }
-            Art::Power(pct, charging) => {
+            Art::Power(pct, supply) => {
                 rounded(c, 0., 8., 32., 20., 5., 0x536682);
                 rounded(c, 2., 10., 28., 16., 3., 0xf9fbfe);
                 rounded(c, 33., 14., 3., 8., 1.5, 0x536682);
@@ -229,7 +235,7 @@ impl Art {
                         (pct.min(100) as f64 * 0.24).max(3.),
                         12.,
                         1.5,
-                        if charging {
+                        if supply == Supply::Charging {
                             0x168651
                         } else if pct < 16 {
                             0xbc3c36
@@ -237,6 +243,25 @@ impl Art {
                             0x253d58
                         },
                     );
+                }
+                if supply != Supply::Battery {
+                    // A plug for external power, a bolt only when actively charging.
+                    rounded(c, 17., 15., 19., 19., 9.5, 0xf9fbfe);
+                    if supply == Supply::Charging {
+                        color(c, 0x08744b);
+                        c.move_to(28., 16.);
+                        for (x, y) in [(19., 26.), (25., 26.), (24., 33.), (34., 22.), (28., 22.)] {
+                            c.line_to(x, y);
+                        }
+                        c.close_path();
+                        let _ = c.fill();
+                    } else {
+                        for x in [22., 28.] {
+                            rounded(c, x, 18., 3., 6., 1., 0x155dba);
+                        }
+                        rounded(c, 20., 22., 13., 7., 3., 0x155dba);
+                        rounded(c, 25., 27., 3., 5., 1., 0x155dba);
+                    }
                 }
             }
         }

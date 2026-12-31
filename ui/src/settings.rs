@@ -11,9 +11,6 @@ pub struct Settings {
     scroll: gtk::ScrolledWindow,
     page: gtk::Box,
     sidebar: gtk::Box,
-    voice_left: Cell<bool>,
-    dock: Cell<shelf::Preferences>,
-    position_watch: Option<gio::FileMonitor>,
     pub note: gtk::Label,
     pub epoch: Cell<u64>,
     pub busy: Cell<bool>,
@@ -118,41 +115,16 @@ fn category(title: &str, art: Art) -> gtk::Button {
     item
 }
 
-fn page_insets(width: i32, screen: i32, voice_left: bool, dock: shelf::Preferences) -> (i32, i32) {
+fn page_insets(width: i32) -> (i32, i32) {
     let gutter = ((width - 1080) / 2).max(0);
-    // A pinned side Dock narrows the work area shared by both surfaces.
-    // A left overlay instead moves the microphone inwards by 94px.
-    let pinned = if dock.position.side() && !dock.hide {
-        88
-    } else {
-        0
-    };
-    let gap = (screen - pinned - width).max(0) / 2;
-    let offset = if dock.position == shelf::Position::Left && dock.hide {
-        94
-    } else {
-        0
-    };
-    let clearance = if voice_left { 68 + offset - gap } else { 0 };
-    (gutter.max(clearance), gutter)
+    (gutter, gutter)
 }
 
 #[test]
-fn settings_only_reserve_space_at_the_screen_edge() {
-    let dock = shelf::Preferences::default();
-    assert_eq!(page_insets(840, 1280, true, dock), (0, 0));
-    assert_eq!(page_insets(800, 800, false, dock), (0, 0));
-    assert_eq!(page_insets(800, 800, true, dock), (68, 0));
-    assert_eq!(page_insets(1280, 1280, true, dock), (100, 100));
-    let side = shelf::Preferences {
-        position: shelf::Position::Left,
-        ..dock
-    };
-    assert_eq!(page_insets(597, 685, true, side), (68, 0));
-    assert_eq!(
-        page_insets(800, 800, true, shelf::Preferences { hide: true, ..side }),
-        (162, 0)
-    );
+fn settings_use_available_width_without_a_fixed_input_strip() {
+    assert_eq!(page_insets(597), (0, 0));
+    assert_eq!(page_insets(800), (0, 0));
+    assert_eq!(page_insets(1280), (100, 100));
 }
 pub fn row(title: &str, info: &str) -> gtk::Box {
     let line = h(12);
@@ -325,11 +297,6 @@ impl Settings {
             history: RefCell::new(Vec::new()),
             scroll,
             sidebar: side,
-            voice_left: Cell::new(false),
-            dock: Cell::new(shelf::Preferences::load()),
-            position_watch: gio::File::for_path(glib::user_config_dir().join("clover"))
-                .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
-                .ok(),
             note,
             epoch: Cell::new(0),
             busy: Cell::new(false),
@@ -376,23 +343,6 @@ impl Settings {
                 });
             }
         });
-        if let Some(watch) = &s.position_watch {
-            let weak = Rc::downgrade(&s);
-            watch.connect_changed(move |_, file, other, _| {
-                if ![Some(file), other].into_iter().flatten().any(|file| {
-                    matches!(
-                        file.basename().as_deref().and_then(Path::to_str),
-                        Some("dock.json" | "voice-position.json")
-                    )
-                }) {
-                    return;
-                }
-                if let Some(s) = weak.upgrade() {
-                    s.dock.set(shelf::Preferences::load());
-                    s.make_room_for_voice(voice::floating());
-                }
-            });
-        }
         let weak = Rc::downgrade(&s);
         s.win.connect_realize(move |win| {
             if let Some(surface) = win.surface() {
@@ -427,25 +377,8 @@ impl Settings {
         });
         s
     }
-    pub fn make_room_for_voice(&self, enabled: bool) {
-        self.voice_left.set(enabled && voice::at_left_edge());
-        self.layout(self.win.width());
-    }
     fn layout(&self, width: i32) {
-        let Some(surface) = self.win.surface() else {
-            return;
-        };
-        let Some(monitor) =
-            gtk::prelude::WidgetExt::display(&self.win).monitor_at_surface(&surface)
-        else {
-            return;
-        };
-        let (left, right) = page_insets(
-            width,
-            monitor.geometry().width(),
-            self.voice_left.get(),
-            self.dock.get(),
-        );
+        let (left, right) = page_insets(width);
         self.sidebar.set_margin_start(left);
         self.page.set_margin_end(right);
         let available = width - left - right;
@@ -483,7 +416,7 @@ impl Settings {
         }
     }
     pub fn open(self: &Page, id: &str) {
-        self.make_room_for_voice(voice::floating());
+        self.layout(self.win.width());
         self.win.unminimize();
         self.win.present();
         if self.busy.get() {

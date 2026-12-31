@@ -157,46 +157,83 @@ pub fn mode(t: &gtk::Label) {
         });
     });
 }
-fn battery() -> (String, bool) {
+use icons::Supply;
+
+fn supply(status: &str, online: &str) -> Supply {
+    match (status, online) {
+        ("Charging", "1") => Supply::Charging,
+        (_, "1") => Supply::External,
+        ("Charging", "") => Supply::Charging,
+        _ => Supply::Battery,
+    }
+}
+
+fn battery() -> (String, Supply) {
     let base = std::path::Path::new("/sys/class/power_supply/qcom-battery");
     (
         read(base.join("capacity")),
-        read(base.join("status")) == "Charging",
+        supply(
+            &read(base.join("status")),
+            &read("/sys/class/power_supply/pm660-charger/online"),
+        ),
     )
 }
+
+fn power_text(level: &str, source: Supply) -> String {
+    let suffix = match source {
+        Supply::Charging => " 充电中",
+        Supply::External => " 已接电源",
+        Supply::Battery => "",
+    };
+    format!("{level}%{suffix}")
+}
+
+#[test]
+fn distinguish_power_input_from_active_charging() {
+    assert_eq!(supply("Full", "1"), Supply::External);
+    assert_eq!(supply("Full", "0"), Supply::Battery);
+    assert_eq!(supply("Discharging", "1"), Supply::External);
+    assert_eq!(supply("Charging", "0"), Supply::Battery);
+    assert_eq!(supply("Charging", "1"), Supply::Charging);
+    assert_eq!(supply("Charging", ""), Supply::Charging);
+    assert_eq!(power_text("98", Supply::External), "98% 已接电源");
+}
+
 fn status(b: &gtk::Button) {
-    let (pct, charging) = battery();
+    let (pct, source) = battery();
     let side = b.has_css_class("stacked");
     let network = route();
-    let state = if side { v(0) } else { h(6) };
+    let state = if side { v(1) } else { h(8) };
     state.set_halign(gtk::Align::Center);
     state.set_valign(gtk::Align::Center);
     let symbol = match network {
         "Wi-Fi" => "network-wireless-symbolic",
-        "4G" => "network-cellular-symbolic",
         "有线" => "network-wired-symbolic",
         _ => "network-offline-symbolic",
     };
-    state.append(&icon(symbol, 19));
+    if network == "4G" {
+        let cell = label("4G");
+        cell.add_css_class("cellular");
+        state.append(&cell);
+    } else {
+        state.append(&icon(symbol, 18));
+    }
     b.set_tooltip_text(Some(&format!("快捷设置 · {network}")));
     if let Ok(level) = pct.parse::<u8>() {
-        let power = icons::Art::Power(level, charging || level == 100).widget(24);
+        let power = icons::Art::Power(level, source).widget(24);
         power.set_halign(gtk::Align::Center);
         power.set_valign(gtk::Align::Center);
         state.append(&power);
-        if !side && !b.has_css_class("narrow") {
-            let pct = label(&format!("{level}%"));
-            pct.add_css_class("percentage");
-            pct.set_width_chars(4);
-            pct.set_xalign(0.5);
-            state.append(&pct);
-        }
-        b.set_tooltip_text(Some(&format!("快捷设置 · {network} · {level}%")));
+        b.set_tooltip_text(Some(&format!(
+            "快捷设置 · {network} · {}",
+            power_text(&pct, source)
+        )));
     }
     b.set_child(Some(&state));
 }
 pub struct Dock {
     mouse: gtk::ToggleButton,
+    input: gtk::Box,
     touchpad: RefCell<Option<std::os::unix::net::UnixStream>>,
     generation: Cell<u64>,
     clock: gtk::Label,
@@ -232,16 +269,15 @@ impl Dock {
         let Ok(now) = glib::DateTime::now_local() else {
             return;
         };
-        self.clock.set_label(
-            &now.format(
-                if self.behavior.position().side() || self.width.get() < 900 {
-                    "%H:%M"
-                } else {
-                    "%H:%M\n%Y/%m/%d"
-                },
-            )
-            .unwrap(),
-        );
+        let time = now.format("%H:%M").unwrap();
+        if self.behavior.position().side() || self.width.get() < 900 {
+            self.clock.set_label(&time);
+        } else {
+            self.clock.set_markup(&format!(
+                "<span weight=\"semibold\">{time}</span>\n<span size=\"small\" foreground=\"#46596e\">{}月{}日</span>",
+                now.month(), now.day_of_month()
+            ));
+        }
         self.clock
             .set_tooltip_text(Some(&now.format("%Y年%m月%d日").unwrap()));
         let ms = (60 - now.second() as u64) * 1000 - now.microsecond() as u64 / 1000 + 30;
@@ -255,6 +291,64 @@ impl Dock {
                 }
             },
         )));
+    }
+
+    // Uevents only trigger a fresh sysfs read. Keep the minute tick as a
+    // fallback when a session cannot bind a kernel multicast socket.
+    fn watch_power(self: &Rc<Self>) {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        let fd = unsafe {
+            libc::socket(
+                libc::AF_NETLINK,
+                libc::SOCK_DGRAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
+                libc::NETLINK_KOBJECT_UEVENT,
+            )
+        };
+        if fd < 0 {
+            return;
+        }
+        let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+        let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
+        addr.nl_family = libc::AF_NETLINK as _;
+        addr.nl_groups = 1;
+        if unsafe {
+            libc::bind(
+                fd,
+                (&addr as *const libc::sockaddr_nl).cast(),
+                std::mem::size_of_val(&addr) as _,
+            )
+        } != 0
+        {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let pending = Rc::new(Cell::new(false));
+        glib::source::unix_fd_add_local(fd, glib::IOCondition::IN, move |fd, cond| {
+            let _keep_alive = &socket;
+            if !cond.contains(glib::IOCondition::IN) || weak.strong_count() == 0 {
+                return glib::ControlFlow::Break;
+            }
+            let mut buf = [0u8; 4096];
+            let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+            if n > 0
+                && buf[..n as usize]
+                    .split(|&b| b == 0)
+                    .any(|v| v == b"SUBSYSTEM=power_supply")
+                && !pending.replace(true)
+            {
+                let pending = pending.clone();
+                let weak = weak.clone();
+                later(450, move || {
+                    pending.set(false);
+                    if let Some(d) = weak.upgrade() {
+                        if d.tick.borrow().is_some() {
+                            status(&d.buttons[2]);
+                        }
+                    }
+                });
+            }
+            glib::ControlFlow::Continue
+        });
     }
 
     fn watch_resume(self: &Rc<Self>) {
@@ -300,6 +394,8 @@ impl Dock {
         shelf.add_css_class("dock-bar");
         let layout = gtk::CenterBox::new();
         layout.set_hexpand(true);
+        let input = h(0);
+        layout.set_start_widget(Some(&input));
         let launchers = h(4);
         let tray = h(2);
         layout.set_center_widget(Some(&launchers));
@@ -312,9 +408,8 @@ impl Dock {
         let group = h(4);
         launchers.append(&group);
         let kb = gtk::Button::new();
-        kb.set_child(Some(&icon("input-keyboard-symbolic", 23)));
-        kb.set_tooltip_text(Some("点按切换屏幕键盘 · 拖动移动 · Super+K"));
-        kb.set_cursor_from_name(Some("grab"));
+        kb.set_child(Some(&icon("input-keyboard-symbolic", 21)));
+        kb.set_tooltip_text(Some("屏幕键盘 · Super+K"));
         let m = gtk::Label::new(Some("中/英"));
         let keys = keyboard::Keyboard::new(app, ctl.clone(), &kb, &m);
         let weak = Rc::downgrade(&keys);
@@ -324,11 +419,11 @@ impl Dock {
             }
         });
         let mouse = gtk::ToggleButton::new();
-        mouse.set_child(Some(&icon("input-mouse-symbolic", 22)));
+        mouse.set_child(Some(&icon("input-mouse-symbolic", 20)));
         mouse.set_tooltip_text(Some("虚拟鼠标 · 三指轻点退出"));
         mouse.add_css_class("mouse-mode");
-        mouse.set_width_request(48);
-        tray.append(&mouse);
+        mouse.update_property(&[gtk::accessible::Property::Label("虚拟鼠标")]);
+        kb.update_property(&[gtk::accessible::Property::Label("屏幕键盘")]);
         let ime = gtk::Button::new();
         m.add_css_class("ime");
         ime.set_child(Some(&m));
@@ -349,7 +444,10 @@ impl Dock {
         let date = gtk::Button::new();
         let text = gtk::Label::new(None);
         text.add_css_class("clock");
-        text.set_justify(gtk::Justification::Right);
+        text.set_justify(gtk::Justification::Center);
+        text.set_xalign(0.5);
+        date.add_css_class("date-time");
+        date.set_tooltip_text(Some("打开日历"));
         date.set_child(Some(&text));
         date.connect_clicked(calendar);
         tray.append(&date);
@@ -357,6 +455,7 @@ impl Dock {
         let behavior = shelf::Shelf::new(app, &win, &shelf, &tray);
         let dock = Rc::new(Self {
             mouse,
+            input,
             touchpad: Default::default(),
             generation: Cell::new(0),
             clock: text,
@@ -378,12 +477,17 @@ impl Dock {
             height: Cell::new(800),
         });
         let weak = Rc::downgrade(&dock);
+        win.connect_visible_notify(move |_| {
+            if let Some(d) = weak.upgrade() {
+                d.voice.place(&d.input, d.behavior.visible_preferences());
+            }
+        });
+        let weak = Rc::downgrade(&dock);
         dock.mouse.connect_toggled(move |b| {
             let Some(d) = weak.upgrade() else { return };
             let epoch = d.generation.get().wrapping_add(1);
             d.generation.set(epoch);
             d.touchpad.borrow_mut().take();
-            d.behavior.keep_visible(b.is_active());
             b.set_tooltip_text(Some(if b.is_active() {
                 "退出虚拟鼠标 · 也可三指轻点"
             } else {
@@ -466,6 +570,7 @@ impl Dock {
         }
         dock.refresh(true);
         dock.watch_resume();
+        dock.watch_power();
         let weak = Rc::downgrade(&dock);
         gio::NetworkMonitor::default().connect_network_changed(move |_, _| {
             if let Some(d) = weak.upgrade().filter(|d| d.tick.borrow().is_some()) {
@@ -536,8 +641,10 @@ impl Dock {
             self.voice.refresh(
                 &app,
                 self.ctl.clone(),
-                self.behavior.overlays_left(),
+                &self.input,
+                self.behavior.visible_preferences(),
                 &self.buttons[1],
+                &self.mouse,
             );
         }
     }
@@ -547,7 +654,8 @@ impl Dock {
         }
         self.mouse.set_active(false);
         let side = self.behavior.position().side();
-        self.voice.place(self.behavior.overlays_left());
+        self.voice
+            .place(&self.input, self.behavior.visible_preferences());
         let axis = if side { Vertical } else { Horizontal };
         self.shelf.set_orientation(axis);
         self.layout.set_orientation(axis);
@@ -556,16 +664,15 @@ impl Dock {
         self.layout.set_hexpand(!side);
         self.layout.set_vexpand(side);
         let active = self.tick.borrow().is_some();
-        if active {
-            self.refresh(true);
-        }
         let quick = &self.buttons[2];
         if side {
             quick.add_css_class("stacked")
         } else {
             quick.remove_css_class("stacked")
         }
-        if !active {
+        if active {
+            self.refresh(true);
+        } else {
             status(quick);
         }
         let px = self.behavior.size().icon();
@@ -573,7 +680,6 @@ impl Dock {
         launch.set_halign(gtk::Align::Center);
         launch.set_valign(gtk::Align::Center);
         self.buttons[0].set_child(Some(&launch));
-        self.buttons[1].set_child(Some(&icon("input-keyboard-symbolic", (px * 3 / 4).max(22))));
         self.redraw();
     }
     pub fn action(&self, action: &str, arg: &str) {
@@ -620,16 +726,15 @@ impl Dock {
             }
             self.shelf.remove(&c)
         }
-        let quick = &self.buttons[2];
-        let narrow = self.width.get() < 900;
-        if quick.has_css_class("narrow") != narrow {
-            if narrow {
-                quick.add_css_class("narrow")
-            } else {
-                quick.remove_css_class("narrow")
-            }
-            let active = self.tick.borrow().is_some();
-            if active {
+        let clock_width = if !self.behavior.position().side() && self.width.get() >= 900 {
+            76
+        } else {
+            48
+        };
+        if self.clock.width_request() != clock_width {
+            self.clock.set_width_request(clock_width);
+            let visible = self.tick.borrow().is_some();
+            if visible {
                 self.refresh(true);
             }
         }
@@ -807,8 +912,13 @@ impl Dock {
     }
 }
 fn task_capacity(length: i32, slot: i32, side: bool) -> usize {
-    // Leave space for Start, the tray, the two-line clock and the hide control.
-    let reserved = 6 * slot + if side { 96 } else { 148 };
+    // Reserve both sides of the centered launcher, including all four
+    // input controls, the language toggle, power, clock and hide button.
+    let reserved = if side {
+        8 * slot + 34
+    } else {
+        slot + if length < 900 { 432 } else { 488 }
+    };
     ((length - reserved) / (slot + 4)).max(1) as usize
 }
 
@@ -985,14 +1095,30 @@ fn quick_panel(b: &gtk::Button) {
     card.append(&audio::controls(None));
     let bar = h(8);
     bar.add_css_class("menu-footer");
-    let (pct, charging) = battery();
-    if let Ok(level) = pct.parse::<u8>() {
-        bar.append(&icons::Art::Power(level, charging).widget(24));
+    let details = h(8);
+    details.set_hexpand(true);
+    bar.append(&details);
+    // Keep the open panel in sync with the tray without a second timer.
+    fn render_power(details: &gtk::Box) {
+        while let Some(child) = details.first_child() {
+            details.remove(&child);
+        }
+        let (pct, source) = battery();
+        if let Ok(level) = pct.parse::<u8>() {
+            details.append(&icons::Art::Power(level, source).widget(24));
+            details.append(&stretch(&power_text(&pct, source)));
+        }
     }
-    bar.append(&stretch(&format!(
-        "{pct}% {}",
-        if charging { "充电中" } else { "" }
-    )));
+    render_power(&details);
+    b.connect_closure(
+        "notify::child",
+        false,
+        glib::closure_local!(
+            #[watch]
+            details,
+            move |_: &gtk::Button, _: &glib::ParamSpec| render_power(&details)
+        ),
+    );
     let sound = gtk::Button::from_icon_name("audio-volume-high-symbolic");
     sound.set_tooltip_text(Some("声音设置"));
     action(&sound, || launch_ui(&["settings", "audio"]));

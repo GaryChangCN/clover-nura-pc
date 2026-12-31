@@ -9,12 +9,6 @@ use std::sync::{
 use wayland::{Control, Request};
 
 const PROVIDERS: [&str; 3] = ["xfyun", "azure", "openai"];
-pub fn floating() -> bool {
-    load()["floating"] != false
-}
-pub fn at_left_edge() -> bool {
-    Position::load().x <= 0.08
-}
 fn load() -> Value {
     serde_json::from_str(&read(config("voice.json")))
         .ok()
@@ -23,7 +17,7 @@ fn load() -> Value {
 }
 // Never serialize credentials, even when reading a pre-release configuration.
 fn metadata(data: &Value) -> Value {
-    let mut out = json!({"floating": data["floating"] != false, "enabled":data["enabled"]==true,"provider":data["provider"]});
+    let mut out = json!({"enabled":data["enabled"]==true,"provider":data["provider"]});
     for id in PROVIDERS {
         if data[id]["record"].is_string() {
             let row = &data[id];
@@ -457,9 +451,10 @@ fn auto_secret_is_private_and_never_replaced() {
 }
 #[test]
 fn config_never_contains_keys() {
-    let cfg = json!({"enabled":true,"provider":"azure","azure":{"option":"demo","record":"id","key":"sensitive","secret":"sensitive"},"xfyun":{"key":"sensitive"}});
+    let cfg = json!({"floating":false,"enabled":true,"provider":"azure","azure":{"option":"demo","record":"id","key":"sensitive","secret":"sensitive"},"xfyun":{"key":"sensitive"}});
     let file = metadata(&cfg);
     assert!(!file.to_string().contains("sensitive"));
+    assert!(file.get("floating").is_none());
     assert_eq!(file["azure"]["record"], "id");
     assert!(file["xfyun"].is_null());
 }
@@ -484,7 +479,6 @@ fn save(s: &settings::Settings, data: &Value) -> bool {
         return false;
     }
     launch_ui(&["voice-reload"]);
-    s.make_room_for_voice(data["floating"] != false);
     s.message("已保存");
     true
 }
@@ -503,40 +497,27 @@ pub fn page(s: &Rc<settings::Settings>, root: &gtk::Box) {
     row.append(&show);
     settings::add_row(&general, &row);
     keyboard::preference(s, &general);
-    for (name, title, desc, symbol, active) in [
-        (
-            "floating",
-            "输入浮标",
-            "点按键盘，拖动浮标可调整位置",
-            "transform-move-symbolic",
-            cfg["floating"] != false,
-        ),
-        (
-            "enabled",
-            "语音输入",
-            "在浮标上显示麦克风",
-            "audio-input-microphone-symbolic",
-            cfg["enabled"] == true,
-        ),
-    ] {
-        let row = settings::setting(symbol, title, desc);
-        let toggle = gtk::Switch::builder()
-            .valign(gtk::Align::Center)
-            .active(active)
-            .build();
-        row.append(&toggle);
-        settings::add_row(&general, &row);
-        let weak = Rc::downgrade(s);
-        toggle.connect_state_set(move |_, on| {
-            let mut cfg = load();
-            cfg[name] = json!(on);
-            if weak.upgrade().is_some_and(|s| save(&s, &cfg)) {
-                glib::Propagation::Proceed
-            } else {
-                glib::Propagation::Stop
-            }
-        });
-    }
+    let row = settings::setting(
+        "audio-input-microphone-symbolic",
+        "语音输入",
+        "在任务栏显示麦克风。隐藏任务栏时，操控中心变为浮标",
+    );
+    let toggle = gtk::Switch::builder()
+        .valign(gtk::Align::Center)
+        .active(cfg["enabled"] == true)
+        .build();
+    row.append(&toggle);
+    settings::add_row(&general, &row);
+    let weak = Rc::downgrade(s);
+    toggle.connect_state_set(move |_, on| {
+        let mut cfg = load();
+        cfg["enabled"] = json!(on);
+        if weak.upgrade().is_some_and(|s| save(&s, &cfg)) {
+            glib::Propagation::Proceed
+        } else {
+            glib::Propagation::Stop
+        }
+    });
     root.append(&settings::section("语音识别"));
     let general = settings::group();
     root.append(&general);
@@ -696,27 +677,21 @@ impl Voice {
         &self,
         app: &gtk::Application,
         ctl: Control,
-        left: bool,
+        dock: &gtk::Box,
+        visible: Option<shelf::Preferences>,
         keyboard: &gtk::Button,
+        mouse: &gtk::ToggleButton,
     ) {
         let cfg = load();
         let mut current = self.0.borrow_mut();
-        if cfg["floating"] == false {
-            if let Some(old) = current.as_ref() {
-                old.reset();
-                old.win.set_visible(false);
-            }
-            return;
-        }
-        let strip = current.get_or_insert_with(|| Strip::new(app, ctl, keyboard));
+        let strip = current.get_or_insert_with(|| Strip::new(app, ctl, mouse, keyboard));
+        strip.place(dock, visible);
         strip.reset();
         strip.mic.set_visible(cfg["enabled"] == true);
-        strip.place(left);
-        strip.win.set_visible(true);
     }
-    pub fn place(&self, left: bool) {
+    pub fn place(&self, dock: &gtk::Box, visible: Option<shelf::Preferences>) {
         if let Some(strip) = self.0.borrow().as_ref() {
-            strip.place(left)
+            strip.place(dock, visible);
         }
     }
     pub fn cancel(&self) {
@@ -730,6 +705,7 @@ impl Voice {
 struct Position {
     x: f64,
     y: f64,
+    folded: bool,
 }
 impl Position {
     fn load() -> Self {
@@ -737,11 +713,12 @@ impl Position {
             serde_json::from_str(&read(config("voice-position.json"))).unwrap_or_default();
         Self {
             x: p["x"].as_f64().unwrap_or(0.).clamp(0., 1.),
-            y: p["y"].as_f64().unwrap_or(0.5).clamp(0., 1.),
+            y: p["y"].as_f64().unwrap_or(0.88).clamp(0., 1.),
+            folded: p["folded"] == true,
         }
     }
     fn save(self) {
-        let data = json!({"x":self.x,"y":self.y}).to_string();
+        let data = json!({"x":self.x,"y":self.y,"folded":self.folded}).to_string();
         if gio::File::for_path(config("voice-position.json"))
             .replace_contents(
                 data.as_bytes(),
@@ -769,9 +746,14 @@ impl Position {
 #[test]
 fn voice_position_fits_after_rotation_and_expansion() {
     for (w, h) in [(800, 1212), (1280, 475), (710, 932)] {
-        for y in [0., 0.5, 1.] {
-            let r = Position { x: 1., y }.rect(w, h, 62, 440);
-            assert!(r.x() + r.width() <= w - 12 && r.y() >= 12 && r.y() + r.height() <= h - 12);
+        for x in [0., 0.5, 1.] {
+            for y in [0., 0.5, 1.] {
+                for (rw, rh, folded) in [(50, 50, true), (168, 48, false), (168, 188, false)] {
+                    let r = Position { x, y, folded }.rect(w, h, rw, rh);
+                    assert!(r.x() >= 12 && r.x() + r.width() <= w - 12);
+                    assert!(r.y() >= 12 && r.y() + r.height() <= h - 12);
+                }
+            }
         }
     }
 }
@@ -780,7 +762,14 @@ struct Strip {
     win: gtk::ApplicationWindow,
     canvas: gtk::Overlay,
     pos: Cell<Position>,
+    docked: Cell<Option<shelf::Preferences>>,
+    row: gtk::Box,
+    minimize: gtk::Button,
     rail: gtk::Box,
+    controls: gtk::Box,
+    handle: gtk::Button,
+    mouse: gtk::ToggleButton,
+    edit: gtk::Button,
     mic: gtk::Button,
     cancel: gtk::Button,
     keys: gtk::Box,
@@ -793,10 +782,44 @@ struct Strip {
     canceled: RefCell<Arc<AtomicBool>>,
 }
 impl Strip {
-    fn place(&self, left: bool) {
-        self.win.set_margin(Edge::Left, if left { 100 } else { 6 })
+    // Move the one live control group, not the keyboard, recorder or mouse session.
+    fn place(&self, dock: &gtk::Box, visible: Option<shelf::Preferences>) {
+        self.docked.set(visible);
+        let target = if visible.is_some() { dock } else { &self.row };
+        if self.controls.parent().as_ref() != Some(target.upcast_ref()) {
+            if let Some(old) = self.controls.parent().and_downcast::<gtk::Box>() {
+                old.remove(&self.controls);
+            }
+            target.append(&self.controls);
+        }
+        let side = visible.is_some_and(|p| p.position.side());
+        self.controls
+            .set_orientation(if side { Vertical } else { Horizontal });
+        self.edit.set_tooltip_text(Some(if visible.is_some() {
+            "编辑键"
+        } else {
+            "编辑键和收起浮标"
+        }));
+        self.update_grip();
     }
-    fn new(app: &gtk::Application, ctl: Control, keyboard: &gtk::Button) -> Rc<Self> {
+    // Read each child's own visibility flag. is_visible() also checks its
+    // ancestors, including the overlay that this function is about to show.
+    fn overlay(&self) {
+        let floating = self.docked.get().is_none();
+        self.row.set_visible(floating);
+        self.minimize.set_visible(floating);
+        self.minimize.set_sensitive(!self.result.get_visible());
+        self.rail.set_visible(floating || self.keys.get_visible());
+        self.win
+            .set_visible(floating || self.keys.get_visible() || self.result.get_visible());
+        self.canvas.queue_allocate();
+    }
+    fn new(
+        app: &gtk::Application,
+        ctl: Control,
+        mouse: &gtk::ToggleButton,
+        keyboard: &gtk::Button,
+    ) -> Rc<Self> {
         let win = layer(app, "clover-voice");
         win.set_resizable(true);
         for edge in [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom] {
@@ -809,13 +832,22 @@ impl Strip {
         rail.add_css_class("shelf");
         rail.add_css_class("voice");
         rail.set_valign(gtk::Align::Center);
+        let row = h(0);
+        let handle = gtk::Button::new();
+        handle.set_cursor_from_name(Some("grab"));
+        handle.add_css_class("control-grip");
+        row.append(&handle);
+        let controls = h(0);
+        controls.add_css_class("input-controls");
+        controls.append(mouse);
+        controls.append(keyboard);
+        row.append(&controls);
+        rail.append(&row);
         let mic = gtk::Button::new();
         mic.update_property(&[gtk::accessible::Property::Label("语音输入")]);
-        mic.add_css_class("primary");
-        mic.set_cursor_from_name(Some("grab"));
-        rail.append(&mic);
-        rail.append(keyboard);
+        controls.append(&mic);
         let keys = v(4);
+        let bottom = h(4);
         let edits = gtk::Grid::builder()
             .row_spacing(4)
             .column_spacing(4)
@@ -839,33 +871,29 @@ impl Strip {
             let b = button(glyph, move || ctl.send(Request::Tap(code, 0)));
             b.set_tooltip_text(Some(name));
             b.update_property(&[gtk::accessible::Property::Label(name)]);
-            let (x, y, w) = [
-                (1, 0, 1),
-                (0, 1, 1),
-                (2, 1, 1),
-                (1, 1, 1),
-                (0, 0, 1),
-                (2, 0, 1),
-                (0, 2, 3),
-            ][i];
-            edits.attach(&b, x, y, w, 1);
-        }
-        rail.append(&keys);
-        let fold = gtk::Button::new();
-        fold.set_icon_name("pan-down-symbolic");
-        fold.set_tooltip_text(Some("展开或收起按键"));
-        let k = keys.clone();
-        fold.connect_clicked(move |b| {
-            k.set_visible(!k.is_visible());
-            b.set_icon_name(if k.is_visible() {
-                "pan-up-symbolic"
+            if code == 28 {
+                b.set_hexpand(true);
+                bottom.append(&b);
             } else {
-                "pan-down-symbolic"
-            });
-        });
-        rail.append(&fold);
+                let (x, y) = [(1, 0), (0, 1), (2, 1), (1, 1), (0, 0), (2, 0)][i];
+                edits.attach(&b, x, y, 1, 1);
+            }
+        }
+        let minimize = gtk::Button::from_icon_name("view-restore-symbolic");
+        minimize.set_tooltip_text(Some("收起操控中心"));
+        minimize.update_property(&[gtk::accessible::Property::Label("收起操控中心")]);
+        bottom.append(&minimize);
+        keys.append(&bottom);
+        rail.append(&keys);
+        let edit = gtk::Button::new();
+        edit.set_icon_name("pan-down-symbolic");
+        edit.add_css_class("edit-toggle");
+        edit.set_tooltip_text(Some("编辑键和收起浮标"));
+        edit.update_property(&[gtk::accessible::Property::Label("编辑键")]);
+        controls.append(&edit);
         canvas.add_overlay(&rail);
         let result = v(6);
+        result.set_visible(false);
         result.add_css_class("panel");
         result.add_css_class("voice-result");
         result.set_valign(gtk::Align::Center);
@@ -895,7 +923,14 @@ impl Strip {
             win,
             canvas,
             rail,
+            controls,
+            handle,
+            mouse: mouse.clone(),
+            edit,
             pos: Cell::new(Position::load()),
+            docked: Cell::new(None),
+            row,
+            minimize: minimize.clone(),
             mic,
             keys,
             result,
@@ -932,15 +967,116 @@ impl Strip {
                 s.reset();
             }
         });
+        let weak = Rc::downgrade(&s);
+        let fold = move |_: &gtk::Button| {
+            let Some(s) = weak.upgrade() else { return };
+            if s.result.get_visible() {
+                return;
+            }
+            let mut pos = s.pos.get();
+            if pos.folded && s.mouse.is_active() {
+                s.mouse.set_active(false);
+                return;
+            }
+            pos.folded = !pos.folded;
+            s.pos.set(pos);
+            s.update_grip();
+            pos.save();
+        };
+        s.handle.connect_clicked(fold.clone());
+        minimize.connect_clicked(fold);
+        let weak = Rc::downgrade(&s);
+        mouse.connect_toggled(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.update_grip();
+            }
+        });
+        let weak = Rc::downgrade(&s);
+        s.edit.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.keys.set_visible(!s.keys.get_visible());
+                s.update_grip();
+            }
+        });
         s.install_drag();
         s
+    }
+    fn update_grip(&self) {
+        let floating = self.docked.get().is_none();
+        let folded = floating && self.pos.get().folded && !self.result.get_visible();
+        if folded {
+            self.keys.set_visible(false);
+        }
+        self.edit
+            .set_icon_name(match self.docked.get().map(|p| p.position) {
+                Some(shelf::Position::Left) if self.keys.get_visible() => "pan-start-symbolic",
+                Some(shelf::Position::Right) if self.keys.get_visible() => "pan-end-symbolic",
+                Some(shelf::Position::Left) => "pan-end-symbolic",
+                Some(shelf::Position::Right) => "pan-start-symbolic",
+                Some(shelf::Position::Bottom) if !self.keys.get_visible() => "pan-up-symbolic",
+                None if self.keys.get_visible() => "pan-up-symbolic",
+                _ => "pan-down-symbolic",
+            });
+        super::selected(&self.edit, self.keys.get_visible());
+        self.overlay();
+        self.controls.set_visible(!folded);
+        self.handle.set_visible(folded);
+        if folded {
+            self.rail.add_css_class("folded");
+        } else {
+            self.rail.remove_css_class("folded");
+            return;
+        }
+        let title = if self.mouse.is_active() {
+            self.handle.add_css_class("primary");
+            self.handle
+                .set_child(Some(&icon("input-mouse-symbolic", 22)));
+            "退出虚拟鼠标"
+        } else {
+            self.handle.remove_css_class("primary");
+            let grip = gtk::DrawingArea::builder()
+                .content_width(18)
+                .content_height(24)
+                .build();
+            grip.set_draw_func(move |_, c, w, h| {
+                c.set_source_rgb(0.08, 0.35, 0.70);
+                for x in [-3.5, 3.5] {
+                    for y in [-7., 0., 7.] {
+                        c.arc(
+                            w as f64 / 2. + x,
+                            h as f64 / 2. + y,
+                            1.7,
+                            0.,
+                            std::f64::consts::TAU,
+                        );
+                        let _ = c.fill();
+                    }
+                }
+            });
+            self.handle.set_child(Some(&grip));
+            "展开操控中心"
+        };
+        self.handle
+            .set_tooltip_text(Some(&format!("{title} · 拖动移动")));
+        self.handle
+            .update_property(&[gtk::accessible::Property::Label(title)]);
     }
     fn rail_rect(&self) -> gtk::gdk::Rectangle {
         let w = self.rail.measure(Horizontal, -1).1;
         let h = self.rail.measure(Vertical, w).1;
-        self.pos
-            .get()
-            .rect(self.canvas.width(), self.canvas.height(), w, h)
+        let width = self.canvas.width();
+        let height = self.canvas.height();
+        if let Some(p) = self.docked.get() {
+            let offset = if p.hide { 84 } else { 12 };
+            let (x, y) = match p.position {
+                shelf::Position::Bottom => (12, height - h - offset),
+                shelf::Position::Left => (offset, 12),
+                shelf::Position::Right => (width - w - offset, 12),
+            };
+            gtk::gdk::Rectangle::new(x.max(0), y.max(0), w, h)
+        } else {
+            self.pos.get().rect(width, height, w, h)
+        }
     }
     fn install_drag(self: &Rc<Self>) {
         // A stationary coordinate space avoids feedback from moving a Wayland
@@ -956,7 +1092,7 @@ impl Strip {
                 r.height(),
             ));
             let mut allocation = r;
-            if s.result.is_visible() {
+            if s.result.get_visible() {
                 let w = s.result.measure(Horizontal, -1).1;
                 let h = s.result.measure(Vertical, w).1;
                 let right = r.x() + r.width() + 8;
@@ -984,7 +1120,7 @@ impl Strip {
         drag.connect_drag_begin(move |g, x, y| {
             let Some(s) = weak.upgrade() else { return };
             let r = s.rail_rect();
-            if !r.contains_point(x as i32, y as i32) {
+            if s.docked.get().is_some() || !r.contains_point(x as i32, y as i32) {
                 g.set_state(gtk::EventSequenceState::Denied);
                 return;
             }
@@ -1007,6 +1143,7 @@ impl Strip {
             s.pos.set(Position {
                 x: axis(x, dx, s.canvas.width()),
                 y: axis(y, dy, s.canvas.height()),
+                ..s.pos.get()
             });
             s.canvas.queue_allocate();
         });
@@ -1063,8 +1200,7 @@ impl Strip {
         }
         self.mic
             .set_child(Some(&icon("audio-input-microphone-symbolic", 24)));
-        self.mic
-            .set_tooltip_text(Some("点按开始录音，拖动可移动悬浮条"));
+        self.mic.set_tooltip_text(Some("点按开始录音"));
         self.mic.remove_css_class("recording");
         self.mic.set_sensitive(true);
         self.note.set_text("");
@@ -1074,10 +1210,12 @@ impl Strip {
         self.insert.set_visible(false);
         self.copy.set_visible(false);
         self.keys.set_sensitive(true);
+        self.update_grip();
     }
     fn message(&self, text: &str) {
         self.note.set_text(text);
-        self.result.set_visible(true)
+        self.result.set_visible(true);
+        self.update_grip();
     }
     fn toggle(self: &Rc<Self>) {
         if let Some(p) = self.capture.take() {
