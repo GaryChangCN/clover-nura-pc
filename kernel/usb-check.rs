@@ -73,6 +73,46 @@ fn attr(class: &str, key: &str) -> String {
         vals.join(",")
     }
 }
+fn scaled(raw: &str, scale: &str) -> Option<i64> {
+    let result = raw.parse::<u16>().ok()? as f64 * scale.parse::<f64>().ok()?;
+    (result.is_finite() && result >= 0.0).then(|| result.round() as i64)
+}
+
+// The SMB2 charger reports zeros unless its status is Charging.
+// Read the independent PM660 USBIN channels only for logged snapshots.
+fn input_adc() -> String {
+    if value("/sys/class/power_supply/pm660-charger/online") != "1" {
+        return String::new();
+    }
+    let Some(adc) =
+        entries(Path::new("/sys/bus/iio/devices")).find(|d| value(d.join("name")) == "pm660-rradc")
+    else {
+        return String::new();
+    };
+    let mut result = String::new();
+    for path in entries(&adc) {
+        let Some(file) = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_suffix("_label"))
+        else {
+            continue;
+        };
+        let key = match value(&path).as_str() {
+            "usbin_i" => "adc_uA",
+            "usbin_v" => "adc_uV",
+            _ => continue,
+        };
+        if let Some(v) = scaled(
+            &value(adc.join(format!("{file}_raw"))),
+            &value(adc.join(format!("{file}_scale"))),
+        ) {
+            result.push_str(&format!(" {key}={v}"));
+        }
+    }
+    result
+}
+
 fn sample() -> String {
     let base = Path::new("/sys/firmware/devicetree/base/soc@0");
     let controller = base.join("usb@a800000/dr_mode");
@@ -125,7 +165,7 @@ fn main() {
         std::process::exit(2);
     }
     if seconds == 0 {
-        println!("{}", sample());
+        println!("{}{}", sample(), input_adc());
         return;
     }
     // Bounded capture while the only USB port is disconnected from SSH.
@@ -139,7 +179,7 @@ fn main() {
         let elapsed = start.elapsed();
         let done = elapsed >= Duration::from_secs(seconds);
         if previous != status || elapsed >= next || done {
-            println!("t_ms={} {}", elapsed.as_millis(), snapshot);
+            println!("t_ms={} {}{}", elapsed.as_millis(), snapshot, input_adc());
             previous = status.into();
             next = elapsed + Duration::from_secs(5);
         }
@@ -186,4 +226,12 @@ fn enumerated_hubs_are_not_root_hubs() {
         (1, 1, 1, 1, 1, 1)
     );
     fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn adc_scaling_uses_micro_units() {
+    assert_eq!(scaled("260", "19531.250000000"), Some(5078125));
+    assert_eq!(scaled("113", "4604.492187500"), Some(520308));
+    assert_eq!(scaled("unknown", "1000"), None);
+    assert_eq!(scaled("1", "NaN"), None);
 }
