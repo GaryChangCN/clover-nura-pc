@@ -12,6 +12,7 @@ git rev-parse HEAD > "$out/source.txt"
 # WCN3990 firmware replies can be shorter than the MSFT vendor prefix on
 # the second power-up. The pinned kernel leaks hdev->lock on that path.
 git apply --unidiff-zero ../kernel/msft-vendor-unlock.patch
+git apply --unidiff-zero ../kernel/ipa-header-owner.patch
 scripts/config --set-str LOCALVERSION "-clover-ipa2-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
   -d LOCALVERSION_AUTO -d WERROR -d DEBUG_INFO -d DEBUG_INFO_BTF -d DEBUG_INFO_BTF_MODULES \
   -d DEBUG_INFO_DWARF5 -e DEBUG_INFO_NONE -e QCOM_BAM_DMA -m QCOM_IPA -m RMNET
@@ -24,6 +25,11 @@ if [[ ${CLOVER_TEST_CAMERA_SENSORS:-false} = true ]]; then
 fi
 if [[ ${CLOVER_TEST_CAMERA_BUS:-false} = true ]]; then
   scripts/config -m I2C_QCOM_CCI
+fi
+if [[ ${CLOVER_TEST_VOICE:-false} = true ]]; then
+  test "${CLOVER_TEST_SPEAKERS:-false}" = true
+  bash ../kernel/q6voice.sh
+  scripts/config -m SND_SOC_QDSP6_Q6VOICE
 fi
 make -s olddefconfig
 for option in MMC_BLOCK=y MMC_SDHCI_MSM=y EXT4_FS=y RD_ZSTD=y QCOM_BAM_DMA=y QCOM_IPA=m RMNET=m QCOM_Q6V5_MSS=m DRM_MSM=m DRM_PANEL_NOVATEK_NT51021=m TOUCHSCREEN_EDT_FT5X06=m; do
@@ -54,6 +60,10 @@ if [[ ${CLOVER_TEST_SPEAKERS:-false} = true ]]; then
     cp "arch/arm64/boot/dts/$dt" "$out/cameras.dtb"
   fi
   cat ../kernel/clover-speakers.dtsi >> "arch/arm64/boot/dts/${dt%.dtb}.dts"
+  if [[ ${CLOVER_TEST_VOICE:-false} = true ]]; then
+    grep -qx CONFIG_SND_SOC_QDSP6_Q6VOICE_DAI=m .config
+    cat ../kernel/clover-voice.dtsi >> "arch/arm64/boot/dts/${dt%.dtb}.dts"
+  fi
 fi
 if [[ ${CLOVER_TEST_USB:-false} = true ]]; then
   for option in USB_DWC3_DUAL_ROLE USB_DWC3_QCOM USB_ROLE_SWITCH USB_XHCI_PLATFORM USB_STORAGE USB_HID HID HID_GENERIC INPUT_EVDEV; do

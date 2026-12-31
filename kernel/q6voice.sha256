@@ -1,0 +1,12 @@
+e83c5d7eef2aa7458a60a191b5984de9994c67c279401aa8655683d763799268  include/dt-bindings/sound/qcom,q6voice.h
+4ff5faad53eee86f0367209948d4b9cb7f2d9f54ef044f45f51747bc234eff38  sound/soc/qcom/qdsp6/q6cvs.c
+79e72ac6ebbee37b67224880886d5e8d941c1b70813e372beea543abef4d7726  sound/soc/qcom/qdsp6/q6cvs.h
+593ca7a929d9c196a1c7cbaa2b17c6f7e30ee152000e600b3f2ba2d577524f85  sound/soc/qcom/qdsp6/q6cvp.c
+1703047aa5adf83f410d9f804de4f48bc82d191ffafd1858b0c409274e9df0de  sound/soc/qcom/qdsp6/q6cvp.h
+032934a8bb128358e51f60eb7b5480af0f26b2139ce31fa991b5317c047dc9b0  sound/soc/qcom/qdsp6/q6mvm.c
+2e963a2154be60491c6b9cd8066537e1af0e4c3242b296e7fdb64d82d3e842ac  sound/soc/qcom/qdsp6/q6mvm.h
+546967f4e9ebe13d2652f9f108c2586c57f805f96cce04bc134618286602e0ed  sound/soc/qcom/qdsp6/q6voice.c
+f01bbefd0a0b4792b7aad49825e83b01cafd10d07df7f7815a8bbd4d0f2ff3b8  sound/soc/qcom/qdsp6/q6voice.h
+2dfd082af240887b07a61571834621052fd3459121783f34420eef9b4377d052  sound/soc/qcom/qdsp6/q6voice-common.c
+37cc26761eba27202786a107d2a510954738318972b32dee2556cf43b6e8f657  sound/soc/qcom/qdsp6/q6voice-common.h
+1f96b3525b22ca676d4a7a883bdd02f308306dbd9a37a6564b93cc815de129e6  sound/soc/qcom/qdsp6/q6voice-dai.c

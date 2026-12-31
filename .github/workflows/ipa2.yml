@@ -14,6 +14,10 @@ on:
         description: "8-inch LTE only · USB role-switch test, default to device"
         type: boolean
         default: false
+      test_voice:
+        description: "8-inch LTE with test_speakers · experimental Q6Voice VoLTE audio"
+        type: boolean
+        default: false
       test_speakers:
         description: "8-inch LTE only · experimental dual TAS2557 routing"
         type: boolean
@@ -66,6 +70,7 @@ jobs:
           CLOVER_TEST_USB: ${{ inputs.test_usb }}
           CLOVER_TREES_ONLY: ${{ inputs.trees_only }}
           CLOVER_TEST_SPEAKERS: ${{ inputs.test_speakers }}
+          CLOVER_TEST_VOICE: ${{ inputs.test_voice }}
           CLOVER_TEST_CAMERA_BUS: ${{ inputs.test_camera_bus }}
           CLOVER_TEST_CAMERA_SENSORS: ${{ inputs.test_camera_sensors }}
         run: bash kernel/build.sh

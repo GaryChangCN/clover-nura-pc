@@ -24,10 +24,14 @@ export ARCH=arm64 LLVM=1 LOCALVERSION= KBUILD_BUILD_USER=clover KBUILD_BUILD_HOS
 cd linux
 test "$(git rev-parse HEAD)" = "$(cat "$abi/source.txt")"
 git apply --unidiff-zero ../kernel/msft-vendor-unlock.patch
+git apply --unidiff-zero ../kernel/ipa-header-owner.patch
 if grep -qx CONFIG_VIDEO_OV13855=m "$abi/config"; then
   git apply --unidiff-zero ../kernel/camera/Kbuild.patch
   git apply --unidiff-zero ../kernel/camera/camss-660.patch
   cp ../kernel/camera/{ov13855,s5k5e8}.c drivers/media/i2c/
+fi
+if grep -qx CONFIG_SND_SOC_QDSP6_Q6VOICE=m "$abi/config"; then
+  bash ../kernel/q6voice.sh
 fi
 cp "$abi/config" .config
 make -s olddefconfig

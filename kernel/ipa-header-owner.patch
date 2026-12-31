@@ -1,0 +1,10 @@
+--- a/drivers/net/ipa/ipa_mem.c
++++ b/drivers/net/ipa/ipa_mem.c
+@@ -470,0 +471,7 @@
++		/* ipa_table_exit() runs later. Drop its borrowed alias first. */
++		if (ipa->hdr_table_virt == ipa->system_hdr_virt) {
++			ipa->hdr_table_virt = NULL;
++			ipa->hdr_table_addr = 0;
++			ipa->hdr_table_size = 0;
++			ipa->hdr_table_armed = false;
++		}

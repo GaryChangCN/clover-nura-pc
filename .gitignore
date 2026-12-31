@@ -32,6 +32,10 @@
 !/kernel/
 !/kernel/config-sdm660
 !/kernel/msft-vendor-unlock.patch
+!/kernel/ipa-header-owner.patch
+!/kernel/q6voice-clover.patch
+!/kernel/q6voice.sha256
+!/kernel/clover-voice.dtsi
 !/kernel/usb-check.rs
 !/kernel/stability.rs
 !/kernel/usb/

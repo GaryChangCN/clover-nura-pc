@@ -1,0 +1,42 @@
+--- a/sound/soc/qcom/Kconfig
++++ b/sound/soc/qcom/Kconfig
+@@ -168,0 +169,8 @@
++
++config SND_SOC_QDSP6_Q6VOICE_DAI
++	tristate
++
++config SND_SOC_QDSP6_Q6VOICE
++	tristate "QDSP6 Q6Voice audio driver"
++	depends on SND_SOC_QDSP6
++	select SND_SOC_QDSP6_Q6VOICE_DAI
+--- a/sound/soc/qcom/qdsp6/Makefile
++++ b/sound/soc/qcom/qdsp6/Makefile
+@@ -13,0 +14,3 @@
++obj-$(CONFIG_SND_SOC_QDSP6_Q6VOICE) += q6cvp.o q6cvs.o q6mvm.o q6voice-common.o
++obj-$(CONFIG_SND_SOC_QDSP6_Q6VOICE) += q6voice.o
++obj-$(CONFIG_SND_SOC_QDSP6_Q6VOICE_DAI) += q6voice-dai.o
+--- a/sound/soc/qcom/qdsp6/q6mvm.c
++++ b/sound/soc/qcom/qdsp6/q6mvm.c
+@@ -53 +53 @@
+-		return "default modem voice";
++		return "default volte voice";
+--- a/sound/soc/qcom/qdsp6/q6voice.h
++++ b/sound/soc/qcom/qdsp6/q6voice.h
+@@ -6 +6 @@
+-	Q6VOICE_PATH_VOICE	= 0,
++	Q6VOICE_PATH_VOICE = 2, /* Clover VoLTE passive session */
+@@ -8 +7,0 @@
+-	/* TODO: Q6VOICE_PATH_VOLTE	= 2, */
+--- a/sound/soc/qcom/qdsp6/q6voice.c
++++ b/sound/soc/qcom/qdsp6/q6voice.c
+@@ -98 +98 @@
+-		p->runtime = kzalloc(sizeof(*p), GFP_KERNEL);
++		p->runtime = kzalloc(sizeof(*p->runtime), GFP_KERNEL);
+--- a/sound/soc/qcom/qdsp6/q6voice-dai.c
++++ b/sound/soc/qcom/qdsp6/q6voice-dai.c
+@@ -118 +118 @@
+-	SOC_SINGLE_EXT("TERT_MI2S_TX", TERTIARY_MI2S_TX, 1, 1, 0,
++	SOC_SINGLE_EXT("LPI_MI2S_TX_3", LPI_MI2S_TX_3, 1, 1, 0,
+@@ -177 +177 @@
+-	{ "CS-Voice Capture Mixer",	"TERT_MI2S_TX",	"TERT_MI2S_TX" },
++	{ "CS-Voice Capture Mixer",	"LPI_MI2S_TX_3",	"LPI_MI2S_TX_3" },
