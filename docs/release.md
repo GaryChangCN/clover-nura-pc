@@ -203,6 +203,12 @@ RC1 第一次从 TWRP 经 Fastboot 启动时，内核在第 19 秒收到基带�
 
 写入 userdata 后，在扩容前完整读回并校验 3395 MiB 根镜像。恢复个人资料、账户登录、SSH、蓝牙和网络配置，迁移清单中 5415 个文件摘要均匹配。确认禁止自动刷写 boot 的配置生效。临时引导通过验收后才写入本机专用 boot，完整读回 64 MiB 并逐字节比较。正常重启后重新检查根 UUID、内核和模块、boot、TWRP、两端 GPT 及救援卡状态。详见[实机记录](bring-up.md#v031-internal-boot)。
 
+## v0.7.0 构建与安装
+
+[正式版 v0.7.0](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.7.0) 对应提交 `de1025c`。[ARM64 组件 52913814631](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52913814631) 通过 51 项常规测试，跳过 5 项需单独环境的测试。[桌面镜像 52914134340](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52914134340) 复用 IPA2 52770341771-1，在 Actions 验证两套引导与 ext4 的 UUID 和文件完整性。公开的七个附件均已核对 GitHub SHA-256。组件包大小为 8,160,488 字节。
+
+v0.6.1 出厂软件包清单和 IPA2 配置与本版相同。组件更新可直接从开始菜单使用短信和移动热点。组件包不安装独立的 `clover-sms` 命令、桌面启动文件或 labwc 菜单项，这些文件随新镜像安装。原地升级保留主目录与基础系统。[平板升级记录](bring-up.md#v070-component-update)
+
 ## v0.6.1 构建与安装
 
 [正式版 v0.6.1](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.6.1) 对应提交 `3a3fb52`。[桌面镜像 52889820305](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52889820305) 校验了[组件 52889460543](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52889460543) 的源码树与锁文件，复用 IPA2 52770341771-1。两种引导和 ext4 在 Actions 通过检查。公开附件含七程序组件包、第三方许可说明、四份构建清单和 SHA256SUMS，不包含设备固件。
