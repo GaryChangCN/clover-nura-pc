@@ -59,10 +59,23 @@ static int sink_vbus(struct tcpc_dev *tcpc)
 
 static int sink_set_cc(struct tcpc_dev *tcpc, enum typec_cc_status cc)
 {
+	struct clover_sink *s = sink(tcpc);
+	int ret;
+
 	if (cc != TYPEC_CC_RD && cc != TYPEC_CC_OPEN)
 		return -EOPNOTSUPP;
-	return regmap_update_bits(sink(tcpc)->map, CC_CONTROL, CC_ROLE,
-				  cc == TYPEC_CC_RD ? CC_UFP : CC_DISABLE);
+	ret = regmap_update_bits(s->map, CC_CONTROL, CC_ROLE,
+				 cc == TYPEC_CC_RD ? CC_UFP : CC_DISABLE);
+	/*
+	 * TCPM ignores CC interrupts during PORT_RESET. The PM660 may
+	 * already see Rp when SNK_UNATTACHED reasserts Rd, so there will
+	 * be no new edge. Queue a fresh sample, never a synthetic attach.
+	 */
+	if (!ret && cc == TYPEC_CC_RD && READ_ONCE(s->active)) {
+		tcpm_cc_change(s->pm.tcpm_port);
+		tcpm_vbus_change(s->pm.tcpm_port);
+	}
+	return ret;
 }
 
 static int sink_get_cc(struct tcpc_dev *tcpc, enum typec_cc_status *cc1,
@@ -141,10 +154,10 @@ static void stop_sink(struct clover_sink *s)
 {
 	struct pmic_typec *pm = &s->pm;
 
-	if (s->active) {
+	if (READ_ONCE(s->active)) {
+		WRITE_ONCE(s->active, false);
 		disable_irq(s->irq);
 		pm->pdphy_stop(pm);
-		s->active = false;
 	}
 	if (!IS_ERR_OR_NULL(pm->tcpm_port)) {
 		tcpm_unregister_port(pm->tcpm_port);
@@ -226,7 +239,7 @@ static int sink_probe(struct platform_device *pdev)
 	ret = pm->pdphy_start(pm, pm->tcpm_port);
 	if (ret)
 		goto fail;
-	s->active = true;
+	WRITE_ONCE(s->active, true);
 	enable_irq(s->irq);
 	sink_changed(s->irq, s);
 	dev_info(dev, "5 V sink trial ready, TCPM controls data role\n");
