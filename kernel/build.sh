@@ -83,6 +83,25 @@ fi
 make -j"$(nproc)" "$dt"
 cp "arch/arm64/boot/dts/$dt" "$out/clover.dtb"
 tree="$out/clover.dtb"
+if [[ ${CLOVER_TEST_CPUFREQ:-false} = true ]]; then
+  osm=/soc@0/cpufreq@179c1000
+  cpr=/soc@0/power-controller@179c4000
+  test "$(fdtget "$tree" "$osm" compatible)" = qcom,sdm660-cpufreq-hw
+  test "$(fdtget "$tree" "$cpr" compatible)" = qcom,sdm660-cprh
+  # DT unit addresses are MPIDRs, not Linux logical CPU numbers.
+  for id in 0 1 2 3 100 101 102 103; do
+    if (( id >= 100 )); then
+      domain=1 thread=0
+    else
+      domain=0 thread=1
+    fi
+    test "$(fdtget "$tree" "/cpus/cpu@$id" qcom,freq-domain)" = "$(fdtget "$tree" "$osm" phandle) $domain"
+    test "$(fdtget "$tree" "/cpus/cpu@$id" power-domains)" = "$(fdtget "$tree" "$cpr" phandle) $thread"
+  done
+  for zone in cpu{0..3} pwr-cluster; do
+    fdtget "$tree" "/thermal-zones/$zone-thermal/cooling-maps/map0" cooling-device
+  done
+fi
 if [[ ${CLOVER_TEST_USB:-false} = true ]]; then
   usb=/soc@0/usb@a800000
   test "$(fdtget "$tree" "$usb" dr_mode)" = otg
@@ -168,6 +187,9 @@ if [[ ${CLOVER_TREES_ONLY:-false} = true ]]; then
   sha256sum *.dtb clover.dts config source.txt > SHA256SUMS
   exit 0
 fi
+if [[ ${CLOVER_TEST_CPUFREQ:-false} = true ]]; then
+  make -j"$(nproc)" drivers/pmdomain/qcom/cprh.o drivers/cpufreq/qcom-cpufreq-osm.o
+fi
 make -j"$(nproc)" Image.gz modules
 rel=$(make -s kernelrelease)
 echo "$rel" | tee "$out/release"
@@ -182,6 +204,11 @@ if [[ ${CLOVER_TEST_USB:-false} = true ]]; then
   grep -w usb_role_switch_set_role Module.symvers
 fi
 depmod -b "$stage" -F System.map "$rel"
+if [[ ${CLOVER_TEST_CPUFREQ:-false} = true ]]; then
+  for mod in cpr-common cprh qcom-cpufreq-osm; do
+    test "$(modinfo -b "$stage" -k "$rel" -F vermagic "$mod" | cut -d' ' -f1)" = "$rel"
+  done
+fi
 if [[ ${CLOVER_TEST_CAMERA_SENSORS:-false} = true ]]; then
   for mod in ov13855 s5k5e8 i2c-qcom-cci qcom-camss; do
     test "$(modinfo -b "$stage" -k "$rel" -F vermagic "$mod" | cut -d' ' -f1)" = "$rel"

@@ -138,6 +138,8 @@ def build_boot(uuid):
 # SHA-256 of the compressed initramfs from each release's boot-ipa2.img.
 # Only replace modules in the corresponding early boot tree.
 TRIAL_RAMDISKS = {
+    "fdb60c7e523a9c68622e849c6459980d2dcb7c5582f9ccbca7c9675b0bf11053":
+        "7.4.0-clover-ipa2-52990724862-1",  # v0.8.2
     "e535940b60a9783e98d349a7beb666d78c7ffa057e5b4dda41ecc14e4092d1fa":
         "7.4.0-clover-ipa2-52770341771-1",  # v0.5.0
     "45d4c9705d84a6ca547d1d3be18f11df46e9ad53810c9469220f0f74f5ea7fbd":
@@ -209,10 +211,29 @@ def ram_trial(archive, sha, tag, baseline, *tree_args):
           "Expected the matching installed IPA2 ramdisk")
     check(not list(Path.cwd().iterdir()), "Need an empty directory")
     rel = unpack(archive, sha.removeprefix("sha256:"), tag, ram_only=True)
+    modules = Path("lib/modules") / rel
+    if tree_args[:1] == ("--pd",):
+        check(len(tree_args) >= 3, "Expected USB module archive and SHA-256")
+        archive = Path(tree_args[1])
+        check(digest(archive) == tree_args[2].removeprefix("sha256:"), "USB archive digest mismatch")
+        with zipfile.ZipFile(archive) as z:
+            check(z.read("release").decode().strip() == rel and
+                  z.read("source.txt").decode().strip() == SOURCE, "USB build mismatch")
+            check(z.getinfo("clover-pd.ko").file_size < 4 * 1024**2, "Oversize PD module")
+            pd = modules / "extra/clover-pd.ko"
+            pd.parent.mkdir(exist_ok=True)
+            pd.write_bytes(z.read(pd.name))
+            check(f"{digest(pd)}  {pd.name}" in z.read("SHA256SUMS").decode().splitlines(),
+                  "PD module digest mismatch")
+        check(output("modinfo", "-F", "vermagic", str(pd)).split()[0] == rel and
+              not output("modinfo", "-F", "alias", str(pd)) and
+              "source:bool" in output("modinfo", "-F", "parmtype", str(pd)).splitlines(),
+              "Unexpected PD driver")
+        subprocess.run(["depmod", "-b", str(Path.cwd()), rel], check=True)
+        tree_args = tree_args[3:]
     if tree_args:
         check(len(tree_args) == 2, "Expected diagnostic tree archive and SHA-256")
         usb_trial_tree(Path(tree_args[0]), tree_args[1].removeprefix("sha256:"))
-    modules = Path("lib/modules") / rel
     for p in [modules, *modules.rglob("*")]:
         p.chmod(0o755 if p.is_dir() else 0o644)
     check(sum(p.stat().st_size for p in modules.rglob("*") if p.is_file()) < 48 * 1024**2,

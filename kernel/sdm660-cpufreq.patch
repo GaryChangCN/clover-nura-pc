@@ -3,7 +3,7 @@ Backport Qualcomm CPRh and OSM v1 for SDM660 to sdm660-mainline/linux
 Dmitry Baryshkov, AngeloGioacchino Del Regno and Konrad Dybcio
 https://lore.kernel.org/lkml/20261219-cpr3-gfx-v16-0-34de6f321794@oss.qualcomm.com/
 v16 patches 11, 18-33, 49-51 and 67-69, without MAINTAINERS.
-Adapted cpr.c helper removal and SDM660 OPP insertion to this base.
+Adapted cpr.c helper removal and SDM660 OPP insertion and the two-argument genpd attach_dev callback to this base.
 SAW fixes from Linux 2fe8c4fa0ae7787e81d3737854ae4ae2c892bd95
 and 25e50bd0fcfb3a53fd505460d87bf67c21da176e.
 diff --git a/arch/arm64/boot/dts/qcom/sdm630.dtsi b/arch/arm64/boot/dts/qcom/sdm630.dtsi
@@ -4098,10 +4098,10 @@ index 0000000..bdd9c0c
 +#endif /* __QCOM_CPR3_REGS_H__ */
 diff --git a/drivers/pmdomain/qcom/cprh.c b/drivers/pmdomain/qcom/cprh.c
 new file mode 100644
-index 0000000..7c5aa6c
+index 0000000..7dcfd3f
 --- /dev/null
 +++ b/drivers/pmdomain/qcom/cprh.c
-@@ -0,0 +1,2364 @@
+@@ -0,0 +1,2362 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (c) 2013-2020, The Linux Foundation. All rights reserved.
@@ -5992,8 +5992,7 @@ index 0000000..7c5aa6c
 +}
 +
 +static int cpr_pd_attach_dev(struct generic_pm_domain *domain,
-+			     struct device *dev,
-+			     const struct of_phandle_args *genpdspec);
++			     struct device *dev);
 +
 +/**
 + * cprh_init_corners() - Initialise the corners of an attached CPRh thread
@@ -6052,8 +6051,7 @@ index 0000000..7c5aa6c
 +EXPORT_SYMBOL_GPL(cprh_init_corners);
 +
 +static int cpr_pd_attach_dev(struct generic_pm_domain *domain,
-+			     struct device *dev,
-+			     const struct of_phandle_args *genpdspec)
++			     struct device *dev)
 +{
 +	struct cpr_thread *thread = container_of(domain, struct cpr_thread, pd);
 +	struct cpr_drv *drv = thread->drv;
