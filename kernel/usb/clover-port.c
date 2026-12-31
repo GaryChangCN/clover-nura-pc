@@ -11,6 +11,7 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm.h>
 #include <linux/regmap.h>
 #include <linux/usb/role.h>
 #include <linux/workqueue.h>
@@ -24,6 +25,7 @@
 #define OTG_LIMIT	0x1152
 #define LIMIT_MASK	GENMASK(2, 0)
 #define OTG_CFG		0x1153
+#define THERMAL_CUTOFF	BIT(5)
 #define HW_SOURCE	BIT(1)
 #define CONCURRENT	BIT(0)
 #define OTG_ENG		0x11c0
@@ -55,7 +57,8 @@ struct clover_port {
 	struct delayed_work work;
 	struct mutex lock;
 	int cc_irq;
-	bool stopped, fault, host, borrowed, boosting;
+	bool stopped, suspended, fault, host, borrowed, boosting;
+	unsigned long settle;
 	unsigned int saved_limit, saved_eng;
 };
 
@@ -139,7 +142,7 @@ static int start_power(struct clover_port *p)
 		ret = regmap_read(p->map, OTG_ENG, &p->saved_eng);
 	if (ret)
 		return ret;
-	if ((cfg & (HW_SOURCE | CONCURRENT)) || (cmd & OTG_ENABLE) ||
+	if (!(cfg & THERMAL_CUTOFF) || (cfg & (HW_SOURCE | CONCURRENT)) || (cmd & OTG_ENABLE) ||
 	    (input & SUSPEND_INPUT))
 		return -EBUSY;
 
@@ -177,7 +180,14 @@ static int start_power(struct clover_port *p)
 
 static void device_mode(struct clover_port *p)
 {
-	int ret = release_power(p);
+	int ret, i;
+
+	for (i = 0; i < 3; i++) {
+		ret = release_power(p);
+		if (!ret)
+			break;
+		usleep_range(1000, 1500);
+	}
 
 	if (ret) {
 		dev_err_ratelimited(p->dev, "cannot restore power path: %d\n", ret);
@@ -196,7 +206,7 @@ static void evaluate(struct work_struct *work)
 	int ret;
 
 	mutex_lock(&p->lock);
-	if (p->stopped)
+	if (p->stopped || p->suspended)
 		goto out;
 	ret = sample_port(p, &s);
 	if (ret)
@@ -205,11 +215,32 @@ static void evaluate(struct work_struct *work)
 			     s.cc, s.dfp, !!(s.input & PLUGIN), s.fault & OTG_FAULT, p->boosting);
 	if (!(s.cc & (ATTACHED | VBUS)) && !(s.input & PLUGIN))
 		p->fault = false;
+	if ((s.cc & (VBUS_ERROR | VCONN_ERROR)) || (s.fault & OTG_FAULT))
+		p->fault = true;
 	if (!passive(&s) || p->fault || !source) {
 		device_mode(p);
 		goto out;
 	}
-	if (p->host || !can_start(&s))
+	if (p->host) {
+		unsigned int status;
+		unsigned long now = jiffies;
+
+		/* Role changes run asynchronously. Confirm once after startup. */
+		if (time_before(now, p->settle)) {
+			mod_delayed_work(system_percpu_wq, &p->work, p->settle - now);
+			goto out;
+		}
+		ret = regmap_read(p->map, OTG_STATUS, &status);
+		if (ret)
+			goto fail;
+		if (!(status & SOFTSTART_DONE) ||
+		    usb_role_switch_get_role(p->sw) != USB_ROLE_HOST) {
+			ret = -EIO;
+			goto fail;
+		}
+		goto out;
+	}
+	if (!can_start(&s))
 		goto out;
 	usleep_range(12000, 14000);
 	ret = sample_port(p, &s);
@@ -224,6 +255,8 @@ static void evaluate(struct work_struct *work)
 	if (ret)
 		goto fail;
 	p->host = true;
+	p->settle = jiffies + msecs_to_jiffies(600);
+	mod_delayed_work(system_percpu_wq, &p->work, msecs_to_jiffies(600));
 	dev_info(p->dev, "host role requested, boost limit 500 mA\n");
 	goto out;
 fail:
@@ -322,6 +355,34 @@ static int clover_probe(struct platform_device *pdev)
 	return 0;
 }
 
+/* Until CC wake is validated, never suspend while sourcing a peripheral. */
+static int clover_suspend(struct device *dev)
+{
+	struct clover_port *p = dev_get_drvdata(dev);
+
+	mutex_lock(&p->lock);
+	if (p->borrowed) {
+		mutex_unlock(&p->lock);
+		return -EBUSY;
+	}
+	p->suspended = true;
+	mutex_unlock(&p->lock);
+	return 0;
+}
+
+static int clover_resume(struct device *dev)
+{
+	struct clover_port *p = dev_get_drvdata(dev);
+
+	mutex_lock(&p->lock);
+	p->suspended = false;
+	mod_delayed_work(system_percpu_wq, &p->work, 0);
+	mutex_unlock(&p->lock);
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(clover_pm, clover_suspend, clover_resume);
+
 static const struct of_device_id clover_match[] = {
 	{ .compatible = "xiaomi,clover-pm660-usb" },
 	{}
@@ -334,6 +395,7 @@ static struct platform_driver clover_driver = {
 	.driver = {
 		.name = "clover-port",
 		.of_match_table = clover_match,
+		.pm = pm_sleep_ptr(&clover_pm),
 	},
 };
 module_platform_driver(clover_driver);

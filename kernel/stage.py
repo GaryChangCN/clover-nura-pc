@@ -162,7 +162,35 @@ mount -o move /trial-mount /sysroot/usr/lib/modules
 """
 
 
-def ram_trial(archive, sha, tag, baseline):
+def usb_trial_tree(archive, sha):
+    """Accept only a checksummed, same-source and same-config diagnostic tree."""
+    check(re.fullmatch("[a-f0-9]{64}", sha) and digest(archive) == sha, "USB tree digest mismatch")
+    expected = {"clover.dtb", "cameras.dtb", "reference.dtb", "clover.dts", "config", "source.txt"}
+    with zipfile.ZipFile(archive) as z:
+        check(len(z.namelist()) == len(expected) + 1
+              and set(z.namelist()) == expected | {"SHA256SUMS"}
+              and sum(i.file_size for i in z.infolist()) < 2 * 1024**2, "Wrong tree archive")
+        sums = z.read("SHA256SUMS").decode().splitlines()
+        check(len(sums) == len(expected) and {line[66:] for line in sums} == expected,
+              "Incomplete tree checksums")
+        for line in sums:
+            check(hashlib.sha256(z.read(line[66:])).hexdigest() == line[:64], "Tree checksum mismatch")
+        check(z.read("source.txt") == Path("source.txt").read_bytes(), "Kernel source mismatch")
+        def config(data):
+            return re.sub(rb'^CONFIG_LOCALVERSION="-clover-ipa2-[0-9]+-[0-9]+"$', b'', data, flags=re.M)
+        check(config(z.read("config")) == config(Path("config").read_bytes()), "Kernel config mismatch")
+        tree = Path("usb-test.dtb")
+        tree.write_bytes(z.read("clover.dtb"))
+    usb = "/soc@0/usb@a800000"
+    check(output("fdtget", tree, "/", "compatible") == "xiaomi,clover-lte qcom,sdm660"
+          and output("fdtget", tree, usb, "dr_mode") == "otg"
+          and output("fdtget", tree, usb, "role-switch-default-mode") == "peripheral"
+          and "usb-role-switch" in output("fdtget", "-p", tree, usb).split()
+          and b"xiaomi,clover-pm660-usb\0" in tree.read_bytes(), "Wrong USB board")
+    tree.replace("clover.dtb")
+
+
+def ram_trial(archive, sha, tag, baseline, *tree_args):
     """Repackage the original release ramdisk without root or boot-deploy."""
     check(os.getuid() != 0, "Run unprivileged in a disposable directory")
     check(Path("/proc/device-tree/model").read_bytes() == b"Xiaomi Mi Pad 4 LTE\0", "Wrong model")
@@ -181,6 +209,9 @@ def ram_trial(archive, sha, tag, baseline):
           "Expected the matching installed IPA2 ramdisk")
     check(not list(Path.cwd().iterdir()), "Need an empty directory")
     rel = unpack(archive, sha.removeprefix("sha256:"), tag, ram_only=True)
+    if tree_args:
+        check(len(tree_args) == 2, "Expected diagnostic tree archive and SHA-256")
+        usb_trial_tree(Path(tree_args[0]), tree_args[1].removeprefix("sha256:"))
     modules = Path("lib/modules") / rel
     for p in [modules, *modules.rglob("*")]:
         p.chmod(0o755 if p.is_dir() else 0o644)
@@ -234,8 +265,8 @@ def ram_trial(archive, sha, tag, baseline):
 def main():
     os.umask(0o077)
     if sys.argv[1:2] == ["--ram-trial"]:
-        _, _, archive, sha, tag, baseline = sys.argv
-        return ram_trial(Path(archive), sha, tag, Path(baseline))
+        _, _, archive, sha, tag, baseline, *tree_args = sys.argv
+        return ram_trial(Path(archive), sha, tag, Path(baseline), *tree_args)
     uuid = sd_guard()
     archive, sha, tag = sys.argv[1:]
     check(re.fullmatch("[0-9]+-[0-9]+", tag), "Invalid run and attempt")
