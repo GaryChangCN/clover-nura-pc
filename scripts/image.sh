@@ -106,6 +106,15 @@ cd dist
   echo "ipa_run=${IPA_RUN:-none}"
   if [[ -n "${IPA_RUN:-}" ]]; then
     echo "ipa_zip_sha256=$(cat "$RUNNER_TEMP/ipa.digest")"
+    if [[ -n "${USB_PORT_RUN:-}" ]]; then
+      echo "usb_port_run=$USB_PORT_RUN"
+      echo "usb_port_zip_sha256=$(cat "$RUNNER_TEMP/usb-port.digest")"
+      echo "usb_pd_sha256=$(sha256sum "$RUNNER_TEMP/clover-pd.ko" | cut -d' ' -f1)"
+    fi
+    if [[ -n "${USB_TREE_RUN:-}" ]]; then
+      echo "usb_tree_run=$USB_TREE_RUN"
+      echo "usb_tree_zip_sha256=$(cat "$RUNNER_TEMP/usb-tree.digest")"
+    fi
     echo "ipa_kernel_commit=36d4d5d5474c8c87fae54d06e3bfd12f0841d032"
   fi
 } > build.txt

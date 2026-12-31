@@ -10,6 +10,9 @@ uuid=$(sudo blkid -s UUID -o value "$1")
 sudo install -d -m 700 "$root/tmp/ipa"
 sudo install -m 600 kernel/stage.py "$root/tmp/ipa/stage.py"
 sudo mv "$RUNNER_TEMP/ipa.zip" "$root/tmp/ipa/artifact.zip"
+if [[ -n "${USB_TREE_RUN:-}" ]]; then
+  sudo install -m 600 "$RUNNER_TEMP"/usb-tree.{zip,digest} "$root/tmp/ipa/"
+fi
 # Isolate /proc and provide only the character devices required by mkinitfs.
 sudo unshare --mount --propagation private -- bash -seu -- "$root" "$uuid" "$IPA_RUN" "$(cat "$RUNNER_TEMP/ipa.digest")" <<'RUN'
 root=$1
@@ -29,6 +32,8 @@ from pathlib import Path
 import stage
 uuid, tag, sha = sys.argv[1:]
 rel = stage.unpack(Path("artifact.zip"), sha, tag)
+if Path("usb-tree.zip").is_file():
+    stage.usb_trial_tree(Path("usb-tree.zip"), Path("usb-tree.digest").read_text().strip())
 try:
     stage.initramfs(rel)
 except Exception:
@@ -40,6 +45,17 @@ stage.build_boot(uuid)
 print("IPA2 module ABI", rel)
 PY
 RUN
+if [[ -n "${USB_PORT_RUN:-}" ]]; then
+  rel=$(sudo cat "$root/tmp/ipa/release")
+  test "$rel" = "$(modinfo -F vermagic "$RUNNER_TEMP/clover-pd.ko" | cut -d' ' -f1)"
+  test -z "$(modinfo -F alias "$RUNNER_TEMP/clover-pd.ko")"
+  sudo fdtget "$root/tmp/ipa/clover.dtb" /soc@0/usb@a800000 usb-role-switch
+  test "$(sudo fdtget "$root/tmp/ipa/clover.dtb" /soc@0/usb@a800000 role-switch-default-mode)" = peripheral
+  sudo fdtget "$root/tmp/ipa/clover.dtb" /soc@0/spmi@800f000/pmic@0/typec@1300 compatible | grep -Fx xiaomi,clover-pm660-usb
+  sudo install -Dm644 "$RUNNER_TEMP/clover-pd.ko" "$root/usr/lib/modules/$rel/extra/clover-pd.ko"
+  sudo chroot "$root" depmod "$rel"
+  sudo chroot "$root" modprobe -S "$rel" -n -v clover-pd | grep -F clover-pd.ko
+fi
 sudo cp "$root/tmp/ipa/boot.img" dist/boot-ipa2.img
 sudo cp "$root/tmp/ipa/config" dist/ipa2.config
 sudo cp "$root/tmp/ipa/release" dist/ipa2.release

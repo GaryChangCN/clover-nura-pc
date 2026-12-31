@@ -10,6 +10,14 @@ on:
         description: "IPA2 workflow RUN_ID-ATTEMPT (empty for distribution kernel only)"
         type: string
         required: false
+      usb_port_run:
+        description: "Optional · 5 V PD / OTG driver run ID-attempt built for this IPA2 ABI"
+        type: string
+        required: false
+      usb_tree_run:
+        description: "Optional · matching USB diagnostic tree ID-attempt (only for an older IPA2 tree)"
+        type: string
+        required: false
       draft_version:
         description: "Optional draft prerelease tag with a matching CHANGELOG entry"
         type: string
@@ -24,6 +32,8 @@ jobs:
     env:
       UI_RUN: ${{ inputs.ui_run }}
       IPA_RUN: ${{ inputs.ipa_run }}
+      USB_PORT_RUN: ${{ inputs.usb_port_run }}
+      USB_TREE_RUN: ${{ inputs.usb_tree_run }}
     steps:
       - uses: actions/checkout@v4
         with:

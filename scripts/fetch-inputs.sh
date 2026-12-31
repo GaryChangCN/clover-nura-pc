@@ -27,23 +27,42 @@ for input in opencode opencode.tar.gz opencode.LICENSE; do
   printf '%s_sha256=%s\n' "${input//./_}" "$(sha256sum "$input" | cut -d' ' -f1)" >> opencode.build
 done
 rm opencode.tar.gz
-if [[ -z "${IPA_RUN:-}" ]]; then exit 0; fi
-[[ "$IPA_RUN" =~ ^[0-9]+-[0-9]+$ ]]
-run="${IPA_RUN%-*}"
-api="repos/$GITHUB_REPOSITORY/actions/runs/$run"
-gh api "$api" > run.json
-jq -e --arg repo "$GITHUB_REPOSITORY" '
-  .path == ".github/workflows/ipa2.yml" and .head_repository.full_name == $repo
-  and .head_branch == "main" and .event == "workflow_dispatch" and .conclusion == "success"
-' run.json >/dev/null
-gh api "$api/artifacts" > artifacts.json
-read -r id digest < <(jq -er --arg name "cloverlte-ipa2-$IPA_RUN" '
-  .artifacts[] | select(.name == $name and .expired == false) | [.id, .digest] | @tsv
-' artifacts.json)
-[[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-if [[ "$IPA_RUN" == 52451445706-1 ]]; then
-  test "$digest" = 'sha256:14315997b56b5b652f5af551694644962ccfa19675425724d49cafa20fc25421'
+# Obtain all kernel inputs from successful first-party main builds.
+fetch_ipa_artifact() {
+  local tag=$1 prefix=$2 file=$3 api id digest
+  [[ "$tag" =~ ^[0-9]+-[0-9]+$ ]]
+  api="repos/$GITHUB_REPOSITORY/actions/runs/${tag%-*}"
+  gh api "$api/attempts/${tag#*-}" | jq -e --arg repo "$GITHUB_REPOSITORY" '
+    .path == ".github/workflows/ipa2.yml" and .head_repository.full_name == $repo
+    and .head_branch == "main" and .event == "workflow_dispatch" and .conclusion == "success"
+  ' >/dev/null
+  read -r id digest < <(gh api "$api/artifacts" | jq -er --arg name "$prefix-$tag" '
+    [.artifacts[] | select(.name == $name and .expired == false)] |
+    select(length == 1) | .[0] | [.id, .digest] | @tsv')
+  [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+  gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$file.zip"
+  echo "${digest#sha256:}  $file.zip" | sha256sum -c -
+  echo "${digest#sha256:}" > "$file.digest"
+}
+if [[ -z "${IPA_RUN:-}" ]]; then
+  test -z "${USB_PORT_RUN:-}${USB_TREE_RUN:-}"
+  exit 0
 fi
-gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > ipa.zip
-echo "${digest#sha256:}  ipa.zip" | sha256sum -c -
-echo "${digest#sha256:}" > ipa.digest
+fetch_ipa_artifact "$IPA_RUN" cloverlte-ipa2 ipa
+if [[ "$IPA_RUN" == 52451445706-1 ]]; then
+  test "$(cat ipa.digest)" = 14315997b56b5b652f5af551694644962ccfa19675425724d49cafa20fc25421
+fi
+if [[ -n "${USB_PORT_RUN:-}" ]]; then
+  fetch_ipa_artifact "$USB_PORT_RUN" clover-port usb-port
+  for key in release source.txt; do
+    unzip -p ipa.zip "$key" > "ipa.$key"
+    unzip -p usb-port.zip "$key" | cmp "ipa.$key" -
+  done
+  # Only install the opt-in driver. Exclude both test controllers.
+  unzip -p usb-port.zip clover-pd.ko > clover-pd.ko
+  unzip -p usb-port.zip SHA256SUMS | grep -E '^[a-f0-9]{64}  clover-pd\.ko$' | sha256sum -c -
+fi
+if [[ -n "${USB_TREE_RUN:-}" ]]; then
+  test -n "${USB_PORT_RUN:-}"
+  fetch_ipa_artifact "$USB_TREE_RUN" cloverlte-diagnostic-trees usb-tree
+fi
