@@ -274,3 +274,17 @@ v0.6.1 出厂软件包清单和 IPA2 配置与本版相同。组件更新可直�
 - 设备支持基于 [Nura 设备包](https://gitlab.nura.eco/nura/pmaports/-/tree/main/device/testing/device-xiaomi-clover) 和 [SDM660 社区内核](https://github.com/sdm660-mainline/linux)，构建使用 [pmbootstrap](https://docs.nura.eco/pmbootstrap/main/)。[相机驱动](../kernel/camera/README.md) 和设备树片段保留各文件的 GPL 声明。
 - [Alacritty 补丁](../ui/alacritty.patch) 和 [FFmpeg 补丁](../scripts/ffmpeg-venus.patch) 涉及上游代码，保留原项目的许可要求。设备固件不在本项目 MIT 授权范围内。
 - [雾凇拼音](https://github.com/iDvel/rime-ice/tree/1b6b7d8f02889df9a7fb17e6597bcb4b3835c8f9) 按 GPL-3.0 提供。镜像保留词库来源和许可证。[Noto Sans SC](https://github.com/google/fonts/tree/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc) 使用 SIL OFL，随镜像安装许可文本。
+
+## v0.8.2 构建与安装
+
+新版改善 Wi-Fi 和 4G 恢复，修复 IPA 退出时的重复释放。设置中的桌面更新只安装七个用户空间程序。要使用内核修复和[待机保护](stability.md)，需同时使用本版 IPA2 内核、匹配的模块与设备树、独立启动程序和 OpenRC 入口。
+
+[镜像工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52992771051)使用提交 `0c9e73a`。重新构建时按[构建顺序](#一个版本的构建顺序)生成新编号，使用下表的选项。
+
+| 工作流输入 | 构建记录 | 选项 |
+| --- | --- | --- |
+| `ui_run` | [52991271182-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52991271182) | 默认功能，57 项通过、5 项跳过 |
+| `ipa_run` | [52990724862-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52990724862) | 开启 `test_usb`、`test_speakers`、`test_camera_bus` 和 `test_camera_sensors`，关闭 `test_voice` |
+| `usb_port_run` | [52992552466-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52992552466) | `usb_abi_run` 指向上行内核，桌面工作流的 `usb_tree_run` 留空 |
+
+完整镜像在 `cloverlte-desktop` 中。公开附件只含组件、清单、内核配置和许可信息。`cloverlte-maintenance` 供本地维护使用，包含与完整镜像相同的 IPA2 引导镜像、独立的 `clover-stability` 和校验值。它不包含模块，不能单独安装。**请勿将其中的 boot 直接写入已有系统**，它引用新镜像的根分区 UUID。首次安装请按[安装与验收](#安装与验收)操作，换用完整系统前先阅读[保留数据升级和重刷](#保留数据升级和重刷)。旧版 USB 补丁仅适配对应的旧内核。

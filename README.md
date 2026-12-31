@@ -6,7 +6,7 @@
 
 ![小米平板 4 LTE 实机上的开始菜单、任务栏和左侧操控中心](docs/images/menu-080.png)
 
-[v0.8.1 正式版](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.8.1) · v0.8.0 横屏实机截图 · [系统设置](docs/images/settings-080.png) · [快捷设置](docs/images/quick-080.png)
+[v0.8.2 正式版](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.8.2) · v0.8.0 横屏实机截图 · [系统设置](docs/images/settings-080.png) · [快捷设置](docs/images/quick-080.png)
 
 ## 桌面体验
 
@@ -33,7 +33,7 @@
 
 [USB OTG 和 Hub](kernel/usb/README.md) 在 v0.8.1 配套 IPA2 镜像上自动识别插拔。使用 v0.8.0 原版 IPA2 镜像时，请另装 [USB 补丁](docs/usb-upgrade.md)，无需重刷。已实测带电扩展坞接鼠标，实体键盘和边用边充的电池净充入仍待验证。
 
-当前内核仅支持浅休眠，实体键唤醒仍待验证。重启后可能需要手动连接已保存的 Wi-Fi。
+当前内核支持浅睡眠。样机可短按电源键唤醒，登录和唤醒后会尝试重连允许自动连接的 Wi-Fi。v0.8.2 配套 IPA2 镜像包含[待机稳定性保护](docs/stability.md)和内核修复，单独更新桌面组件不会安装这两项。
 
 ## 参与开发
 
