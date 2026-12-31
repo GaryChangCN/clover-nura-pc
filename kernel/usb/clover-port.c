@@ -33,6 +33,7 @@
 #define OTG_SEC_ACCESS	0x11d0
 #define CC_DFP		0x130c
 #define RD_OPEN		BIT(3)
+#define RD_RA		BIT(2)
 #define CC_STATUS	0x130e
 #define DFP		BIT(7)
 #define VBUS		BIT(6)
@@ -48,7 +49,7 @@
 
 static bool source;
 module_param(source, bool, 0400);
-MODULE_PARM_DESC(source, "Allow PM660 boost on a confirmed passive Rd/Open adapter");
+MODULE_PARM_DESC(source, "Allow PM660 boost on a confirmed Rd/Open or Rd/Ra attachment");
 
 struct clover_port {
 	struct device *dev;
@@ -80,16 +81,19 @@ static int sample_port(struct clover_port *p, struct sample *s)
 	return ret;
 }
 
-static bool passive(const struct sample *s)
+static bool downstream(const struct sample *s)
 {
+	unsigned int partner = s->dfp & 0xf;
+
+	/* Rd/Ra is a sink with a marked cable. Do not drive VCONN here. */
 	return (s->cc & (DFP | DEBOUNCED | ATTACHED | AUDIO | VBUS_ERROR | VCONN_ERROR))
 		== (DFP | DEBOUNCED | ATTACHED) &&
-		(s->dfp & 0xf) == RD_OPEN && !(s->fault & OTG_FAULT);
+		(partner == RD_OPEN || partner == RD_RA) && !(s->fault & OTG_FAULT);
 }
 
 static bool can_start(const struct sample *s)
 {
-	return passive(s) && !(s->cc & VBUS) && !(s->input & PLUGIN);
+	return downstream(s) && !(s->cc & VBUS) && !(s->input & PLUGIN);
 }
 
 static int set_eighth(struct clover_port *p, unsigned int value)
@@ -163,7 +167,7 @@ static int start_power(struct clover_port *p)
 	for (i = 0; i < 20; i++) {
 		usleep_range(2000, 2500);
 		ret = sample_port(p, &s);
-		if (ret || !passive(&s))
+		if (ret || !downstream(&s))
 			return ret ?: -EIO;
 		ret = regmap_read(p->map, OTG_STATUS, &status);
 		if (ret)
@@ -217,7 +221,7 @@ static void evaluate(struct work_struct *work)
 		p->fault = false;
 	if ((s.cc & (VBUS_ERROR | VCONN_ERROR)) || (s.fault & OTG_FAULT))
 		p->fault = true;
-	if (!passive(&s) || p->fault || !source) {
+	if (!downstream(&s) || p->fault || !source) {
 		device_mode(p);
 		goto out;
 	}
