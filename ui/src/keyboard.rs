@@ -61,10 +61,10 @@ fn layout(symbols: bool, nine: bool) -> Vec<Vec<(String, i32)>> {
         ]
     } else if nine {
         [
-            "清空 ABC DEF 收起",
+            "分词 ABC DEF 收起",
             "GHI JKL MNO 退格",
             "PQRS TUV WXYZ 回车",
-            "中英 符号 空格 , .",
+            "中英 符号 , 空格 .",
             "",
         ]
     } else {
@@ -85,12 +85,12 @@ fn layout(symbols: bool, nine: bool) -> Vec<Vec<(String, i32)>> {
                     let span = if nine && !symbols {
                         if y == 3 {
                             if k == "空格" {
-                                8
+                                6
                             } else {
-                                4
+                                1
                             }
                         } else if matches!(k, "收起" | "退格" | "回车") {
-                            3
+                            2
                         } else {
                             7
                         }
@@ -157,7 +157,97 @@ fn height(w: i32, h: i32) -> i32 {
         (h * 39 / 100).clamp(258, 364)
     }
 }
-const PAGE: usize = 5;
+// Keep the candidate strip and keys on one centered layer in landscape.
+fn panel_size(w: i32, h: i32, nine: bool) -> (i32, i32) {
+    if nine && w > h {
+        (
+            w.min((h * 96 / 100).clamp(640, 840)),
+            (h * 42 / 100).clamp(258, 364),
+        )
+    } else {
+        (w, height(w, h))
+    }
+}
+fn page_size(width: i32) -> usize {
+    ((width - 220) / 102).clamp(3, 9) as usize
+}
+
+fn divider() -> gtk::Separator {
+    let s = gtk::Separator::new(Vertical);
+    s.set_margin_top(12);
+    s.set_margin_bottom(12);
+    s
+}
+fn nine_key(b: &gtk::Button, key: &str) {
+    if let Some(digit) = t9::KEYS
+        .iter()
+        .position(|&k| k == key)
+        .map(|i| i + 2)
+        .or_else(|| (key == "分词").then_some(1))
+    {
+        let face = gtk::Overlay::new();
+        let letters = gtk::Label::new(Some(key));
+        let index = label(&digit.to_string());
+        index.add_css_class("key-index");
+        index.set_halign(gtk::Align::Start);
+        index.set_valign(gtk::Align::Start);
+        face.set_child(Some(&letters));
+        face.add_overlay(&index);
+        b.set_child(Some(&face));
+        b.add_css_class("nine");
+        if digit == 1 {
+            b.add_css_class("segment");
+        }
+        b.set_tooltip_text(Some(&format!("{digit} {key}")));
+    } else if matches!(key, "收起" | "退格" | "回车") {
+        let glyph = gtk::DrawingArea::new();
+        glyph.set_content_width(24);
+        glyph.set_content_height(24);
+        glyph.set_valign(gtk::Align::Center);
+        glyph.set_halign(gtk::Align::Center);
+        let paths: &'static [&[(f64, f64)]] = match key {
+            "收起" => &[&[(5., 9.), (12., 16.), (19., 9.)]],
+            "退格" => &[
+                &[
+                    (2., 12.),
+                    (8., 4.5),
+                    (22., 4.5),
+                    (22., 19.5),
+                    (8., 19.5),
+                    (2., 12.),
+                ],
+                &[(11., 9.), (17., 15.)],
+                &[(17., 9.), (11., 15.)],
+            ],
+            _ => &[
+                &[(21., 5.), (21., 14.), (4., 14.)],
+                &[(9., 9.), (4., 14.), (9., 19.)],
+            ],
+        };
+        glyph.set_draw_func(move |w, ctx, _, _| {
+            let color = w.color();
+            ctx.set_source_rgba(
+                color.red() as f64,
+                color.green() as f64,
+                color.blue() as f64,
+                color.alpha() as f64,
+            );
+            ctx.set_line_width(1.8);
+            ctx.set_line_cap(gtk::cairo::LineCap::Round);
+            ctx.set_line_join(gtk::cairo::LineJoin::Round);
+            for p in paths {
+                ctx.move_to(p[0].0, p[0].1);
+                for &(x, y) in &p[1..] {
+                    ctx.line_to(x, y);
+                }
+                let _ = ctx.stroke();
+            }
+        });
+        b.set_child(Some(&glyph));
+        b.set_tooltip_text(Some(key));
+    }
+}
+
 #[derive(Default)]
 struct Composition {
     digits: String,
@@ -171,6 +261,9 @@ pub struct Keyboard {
     grid: gtk::Grid,
     weak: std::rc::Weak<Self>,
     bar: gtk::Box,
+    footer: gtk::Grid,
+    monitor: Option<gtk::gdk::Monitor>,
+    page_size: Cell<usize>,
     input: RefCell<Composition>,
     sending: Cell<bool>,
     pending: Cell<u64>,
@@ -205,37 +298,33 @@ impl Keyboard {
             .build();
         grid.set_hexpand(true);
         let frame = v(5);
-        let bar = h(5);
-        bar.set_height_request(56);
+        let bar = h(2);
+        bar.add_css_class("suggestions");
+        bar.set_height_request(44);
+        let footer = gtk::Grid::builder()
+            .column_homogeneous(true)
+            .column_spacing(5)
+            .build();
+        footer.add_css_class("t9-footer");
+        footer.set_visible(false);
         bar.set_visible(false);
         frame.append(&bar);
         frame.append(&grid);
+        frame.append(&footer);
         grid.set_vexpand(true);
         pad(&frame, 7);
-        if let Some(mon) = gtk::gdk::Display::default()
+        let monitor = gtk::gdk::Display::default()
             .unwrap()
             .monitors()
             .item(0)
-            .and_downcast::<gtk::gdk::Monitor>()
-        {
-            win.set_default_size(
-                mon.geometry().width(),
-                height(mon.geometry().width(), mon.geometry().height()),
-            );
-            let weak = win.downgrade();
-            mon.connect_geometry_notify(move |m| {
-                if let Some(w) = weak.upgrade() {
-                    w.set_default_size(
-                        m.geometry().width(),
-                        height(m.geometry().width(), m.geometry().height()),
-                    );
-                }
-            });
-        }
+            .and_downcast::<gtk::gdk::Monitor>();
         win.set_child(Some(&frame));
         let s = Rc::new_cyclic(|weak| Self {
             weak: weak.clone(),
             bar,
+            footer,
+            monitor: monitor.clone(),
+            page_size: Cell::new(5),
             input: Default::default(),
             sending: Cell::new(false),
             pending: Cell::new(0),
@@ -252,6 +341,16 @@ impl Keyboard {
             hidden_epoch: Cell::new(0),
             keys: Default::default(),
         });
+        if let Some(mon) = monitor {
+            let weak = Rc::downgrade(&s);
+            mon.connect_geometry_notify(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.resize(s.bar.is_visible());
+                    s.input.borrow_mut().page = 0;
+                    s.candidates();
+                }
+            });
+        }
         let weak = Rc::downgrade(&s);
         ime.connect_label_notify(move |_| {
             if let Some(s) = weak
@@ -266,6 +365,21 @@ impl Keyboard {
             }
         });
         s
+    }
+    fn resize(&self, nine: bool) {
+        let Some(mon) = &self.monitor else { return };
+        let screen = mon.geometry();
+        let (w, h) = panel_size(screen.width(), screen.height(), nine);
+        let spare = screen.width() - w;
+        self.win.set_margin(Edge::Left, spare / 2);
+        self.win.set_margin(Edge::Right, spare - spare / 2);
+        if spare > 0 {
+            self.win.add_css_class("compact")
+        } else {
+            self.win.remove_css_class("compact")
+        }
+        self.win.set_default_size(w, h);
+        self.page_size.set(page_size(w));
     }
     pub fn reload(self: &Rc<Self>) {
         self.nine.set(preferred());
@@ -316,71 +430,110 @@ impl Keyboard {
     }
     fn candidates(&self) {
         clear(&self.bar);
-        if !self.nine() || !self.win.is_visible() {
+        // Rime is temporarily deactivated for Unicode insertion. Follow the
+        // mounted layout while the input method status catches up.
+        if !self.bar.is_visible() || !self.win.is_visible() {
             return;
         }
         let input = self.input.borrow();
         let digits = &input.digits;
-        if input.failed || digits.is_empty() {
+        if input.failed || input.loading {
             let hint = if input.failed {
                 "雾凇词库不可用，请切换全键盘"
-            } else if input.loading {
-                "正在读取雾凇词库…"
             } else {
-                "九宫格拼音  ·  按 64426 输入「你好」"
+                "正在读取雾凇词库…"
             };
-            let l = label(hint);
-            l.set_hexpand(true);
-            self.bar.append(&l);
+            self.bar.append(&label(hint));
+            return;
+        }
+        if digits.is_empty() {
+            let strip = h(0);
+            strip.set_homogeneous(true);
+            strip.set_hexpand(true);
+            for mark in ["，", "。", "？", "！", "、", "：", "；", "…", "（", "）"] {
+                let weak = self.weak.clone();
+                let key = button(mark, move || {
+                    if let Some(s) = weak.upgrade() {
+                        s.insert(mark.to_string(), 0);
+                    }
+                });
+                key.set_focusable(false);
+                key.add_css_class("punct");
+                strip.append(&key);
+            }
+            self.bar.append(&strip);
             return;
         }
         let Some(dict) = input.dictionary.as_ref() else {
-            self.bar.append(&label(digits));
             return;
         };
         let words = dict.words(digits);
-        let l = label(digits);
-        l.set_max_width_chars(9);
-        l.set_ellipsize(gtk::pango::EllipsizeMode::Start);
-        l.add_css_class("ime");
-        self.bar.append(&l);
+        let page = self.page_size.get();
+        let start = input.page * page;
+        let spelling = match words.get(start) {
+            Some(word) if word.used == digits.len() => format!(
+                "{}{}",
+                word.pinyin,
+                if digits.ends_with('\'') { " ·" } else { "" }
+            ),
+            Some(word) => format!("{} {}", word.pinyin, &digits[word.used..]),
+            None => digits.clone(),
+        };
+        let preedit = label(&spelling);
+        preedit.set_ellipsize(gtk::pango::EllipsizeMode::Start);
+        preedit.set_max_width_chars(11);
+        preedit.set_width_chars(6);
+        preedit.set_margin_start(8);
+        preedit.set_tooltip_text(Some(digits));
+        preedit.add_css_class("spelling");
+        self.bar.append(&preedit);
+        let weak = self.weak.clone();
+        let clear = button("×", move || {
+            if let Some(s) = weak.upgrade() {
+                s.cancel()
+            }
+        });
+        clear.set_tooltip_text(Some("清空拼音"));
+        clear.set_focusable(false);
+        clear.add_css_class("bar-action");
+        self.bar.append(&clear);
+        self.bar.append(&divider());
         if words.is_empty() {
             self.bar.append(&label("继续输入或退格"));
             return;
         }
-        let choices = h(4);
+        let choices = h(0);
         choices.set_homogeneous(true);
         choices.set_hexpand(true);
-        let start = input.page * PAGE;
-        for (i, word) in words.iter().skip(start).take(PAGE).enumerate() {
-            let b = gtk::Button::new();
-            b.set_focusable(false);
-            let stack = v(0);
-            let name = label(word.text);
-            let spelling = label(word.pinyin);
-            for item in [&name, &spelling] {
-                item.set_xalign(0.5);
-                item.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                stack.append(item)
-            }
-            spelling.add_css_class("spelling");
-            b.set_child(Some(&stack));
-            b.set_tooltip_text(Some(&format!("{} · {}", word.text, word.pinyin)));
+        for (i, word) in words.iter().skip(start).take(page).enumerate() {
             let weak = self.weak.clone();
-            b.connect_clicked(move |_| {
+            let b = button("", move || {
                 if let Some(s) = weak.upgrade() {
                     s.commit(start + i)
                 }
             });
+            b.set_focusable(false);
+            let name = label(word.text);
+            name.set_xalign(0.5);
+            name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            b.set_child(Some(&name));
+            b.set_tooltip_text(Some(&format!("{} · {}", word.text, word.pinyin)));
+            if i == 0 {
+                b.add_css_class("first-choice");
+            }
             choices.append(&b);
         }
+        for _ in words.len().saturating_sub(start)..page {
+            choices.append(&label(""));
+        }
         self.bar.append(&choices);
-        for (k, on) in [("‹", start > 0), ("›", start + PAGE < words.len())] {
+        self.bar.append(&divider());
+        for (prev, on) in [(true, start > 0), (false, start + page < words.len())] {
             let weak = self.weak.clone();
-            let b = button(k, move || {
+            let b = button("", move || {
                 if let Some(s) = weak.upgrade() {
                     let mut t = s.input.borrow_mut();
-                    t.page = if k == "‹" {
+                    t.page = if prev {
                         t.page.saturating_sub(1)
                     } else {
                         t.page + 1
@@ -389,8 +542,17 @@ impl Keyboard {
                     s.candidates();
                 }
             });
+            b.set_child(Some(&icon(
+                if prev {
+                    "go-previous-symbolic"
+                } else {
+                    "go-next-symbolic"
+                },
+                18,
+            )));
+            b.set_tooltip_text(Some(if prev { "上一页" } else { "下一页" }));
             b.set_focusable(false);
-            b.set_width_request(46);
+            b.add_css_class("bar-action");
             b.set_sensitive(on);
             self.bar.append(&b);
         }
@@ -406,6 +568,13 @@ impl Keyboard {
         let words = dict.words(&input.digits);
         let Some(word) = words.get(index) else { return };
         let (text, used) = (word.text.to_string(), word.used);
+        drop(input);
+        self.insert(text, used)
+    }
+    fn insert(self: &Rc<Self>, text: String, used: usize) {
+        if self.sending.get() {
+            return;
+        }
         let weak = Rc::downgrade(self);
         let epoch = self.pending.get();
         self.sending.set(true);
@@ -482,15 +651,20 @@ impl Keyboard {
     }
     fn clear(&self) {
         self.keys.borrow_mut().clear();
-        while let Some(c) = self.grid.first_child() {
-            self.grid.remove(&c)
+        for grid in [&self.grid, &self.footer] {
+            while let Some(c) = grid.first_child() {
+                grid.remove(&c)
+            }
         }
     }
     fn build(self: &Rc<Self>) {
         self.clear();
         self.stop();
         let nine = self.nine();
+        self.resize(nine);
         self.bar.set_visible(nine);
+        self.footer.set_visible(nine);
+        self.grid.set_row_spacing(if nine { 6 } else { 5 });
         if nine {
             self.load();
         }
@@ -501,10 +675,7 @@ impl Keyboard {
                 let b = gtk::Button::with_label(&k);
                 b.set_focusable(false);
                 b.set_can_focus(false);
-                if let Some(i) = t9::KEYS.iter().position(|&name| name == k) {
-                    b.set_label(&format!("{}   {k}", i + 2));
-                    b.add_css_class("nine");
-                } else if k.chars().count() > 1 {
+                if k.chars().count() > 1 {
                     b.add_css_class("fn")
                 }
                 if k == "中英" {
@@ -519,6 +690,9 @@ impl Keyboard {
                 }
                 if k == "回车" {
                     b.add_css_class("enter")
+                }
+                if nine {
+                    nine_key(&b, &k);
                 }
                 let weak = Rc::downgrade(self);
                 let key = k.clone();
@@ -579,7 +753,11 @@ impl Keyboard {
                         }
                     });
                 }
-                self.grid.attach(&b, x, y as i32, span, 1);
+                if nine && y == 3 {
+                    self.footer.attach(&b, x, 0, span, 1)
+                } else {
+                    self.grid.attach(&b, x, y as i32, span, 1);
+                }
                 x += span;
                 self.keys.borrow_mut().push((k, b));
             }
@@ -590,18 +768,20 @@ impl Keyboard {
         if self.sending.get() {
             return;
         }
-        if self.nine() {
+        if self.bar.is_visible() {
             let mut input = self.input.borrow_mut();
             if let Some(i) = t9::KEYS.iter().position(|&name| name == k) {
-                if input.digits.len() < t9::MAX {
+                if input.digits.bytes().filter(u8::is_ascii_digit).count() < t9::MAX {
                     input.digits.push((b'2' + i as u8) as char);
                 }
-            } else if k == "清空" {
-                input.digits.clear()
+            } else if k == "分词" {
+                if !input.digits.is_empty() && !input.digits.ends_with('\'') {
+                    input.digits.push('\'');
+                }
             } else if k == "退格" && !input.digits.is_empty() {
                 input.digits.pop();
             } else if matches!(k, "空格" | "回车") && !input.digits.is_empty() {
-                let index = input.page * PAGE;
+                let index = input.page * self.page_size.get();
                 drop(input);
                 return self.commit(index);
             } else {
@@ -646,7 +826,7 @@ impl Keyboard {
     fn labels(&self) {
         let shift = self.mods.get() & 1 != 0;
         for (key, b) in self.keys.borrow().iter() {
-            if key == "中英" || t9::KEYS.contains(&key.as_str()) {
+            if key == "中英" || self.nine() {
                 continue;
             }
             selected(
@@ -711,9 +891,15 @@ fn key_matrix() {
         }
     }
     let nine = layout(false, true);
-    assert!(nine
-        .iter()
-        .all(|r| r.iter().map(|k| k.1).sum::<i32>() == 24));
+    for row in &nine[..3] {
+        assert_eq!(row.iter().map(|k| k.1).collect::<Vec<_>>(), [7, 7, 7, 2]);
+    }
+    assert_eq!(nine[3].iter().map(|k| k.1).sum::<i32>(), 10);
+    assert_eq!(page_size(800), 5);
+    assert_eq!(panel_size(800, 1280, true), (800, 409));
+    assert_eq!(panel_size(1280, 800, true), (768, 336));
+    assert_eq!(panel_size(1280, 800, false), (1280, 312));
+    assert_eq!(page_size(768), 5);
     assert_eq!(nine[0].last().unwrap().0, "收起");
     assert_eq!(nine[3][0].0, "中英");
     assert!(height(800, 1280) > height(1280, 800));

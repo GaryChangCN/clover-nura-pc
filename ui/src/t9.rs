@@ -68,15 +68,29 @@ impl Dictionary {
     }
     pub fn words(&self, digits: &str) -> Vec<Word<'_>> {
         let mut words = vec![];
-        if digits.len() > MAX || !digits.bytes().all(|c| (b'2'..=b'9').contains(&c)) {
+        // An apostrophe pins a syllable boundary, but the digit index stays
+        // unchanged. Keep the raw byte count so a prefix commit consumes it too.
+        if digits.len() > MAX * 2 || digits.starts_with('\'') || digits.contains("''") {
             return words;
         }
-        let Ok(mut n) = digits.parse::<u64>() else {
-            return words;
-        };
+        let mut n = 0u64;
+        let mut count = 0;
+        let mut boundaries = 0u32;
+        for d in digits.bytes() {
+            match d {
+                b'\'' => boundaries |= 1 << count,
+                b'2'..=b'9' if count < MAX => {
+                    n = n * 10 + u64::from(d - b'0');
+                    count += 1;
+                }
+                _ => return words,
+            }
+        }
         // Prefer whole phrases. Keep shorter matches to allow manual segmentation.
         let mut seen = std::collections::HashSet::new();
-        for used in (1..=digits.len()).rev() {
+        for len in (1..=count).rev() {
+            let required = boundaries & ((1u32 << len) - 1);
+            let used = len + (boundaries & ((2u32 << len) - 1)).count_ones() as usize;
             let from = self.entries.partition_point(|v| v.0 < n);
             for &(_, _, offset) in self.entries[from..].iter().take_while(|v| v.0 == n) {
                 let mut cols = self.text[offset as usize..]
@@ -85,6 +99,17 @@ impl Dictionary {
                     .unwrap()
                     .split('\t');
                 let (text, pinyin) = (cols.next().unwrap(), cols.next().unwrap());
+                if required != 0 {
+                    let mut end = 0;
+                    let mut valid = 0u32;
+                    for syllable in pinyin.split_ascii_whitespace() {
+                        end += syllable.len();
+                        valid |= 1 << end;
+                    }
+                    if required & !valid != 0 {
+                        continue;
+                    }
+                }
                 if seen.insert((text, used)) {
                     words.push(Word { text, pinyin, used });
                 }
@@ -117,6 +142,18 @@ mod tests {
         assert_eq!(result[1].used, 2);
         for bad in ["", "0", "&", "11", "abc", "6442💬", "2222222222222222222"] {
             assert!(dict.words(bad).is_empty())
+        }
+    }
+    #[test]
+    fn explicit_boundaries() {
+        let dict = Dictionary::parse("先\txian\t9\n西安\txi an\t5\n西\txi\t2\n".into());
+        assert_eq!(dict.words("9426")[0].text, "先");
+        let words = dict.words("94'26");
+        assert_eq!((words[0].text, words[0].used), ("西安", 5));
+        assert_eq!((words[1].text, words[1].used), ("西", 3));
+        assert_eq!(dict.words("94'")[0].used, 3);
+        for bad in ["'", "9''4", "'94", "'4'"] {
+            assert!(dict.words(bad).is_empty());
         }
     }
     #[test]

@@ -114,13 +114,28 @@ popover button.power-row:hover, popover .app-menu button.power-row:hover {backgr
 popover button.power-row:active, popover .app-menu button.power-row:active {background:#c5ddfb;}
 popover .app-menu button.primary:hover {background:#1153ac;}
 window.keyboard {background:#e6eef9;}
+window.keyboard.compact {border-radius:14px 14px 0 0;}
 .keyboard button {background:white; min-height:44px; min-width:0; padding:0; font-size:18px;
  box-shadow:0 1px #c1d2e3;}
-.keyboard .spelling {font-size:12px; color:#465d78;}
-.keyboard button.nine {font-size:21px;font-weight:600;}
 .keyboard button.fn {background:#d4e1f2;font-size:14px;}
 .keyboard button.enter,.keyboard button.selected {background:#1763c6;color:white;}
 .keyboard button:active {background:#a5caff;color:#12386d;}
+.keyboard button.nine {background:#fff; color:#172d47; font-size:26px; font-weight:600; letter-spacing:1px;}
+.keyboard button.nine:active {background:#b9d9ff;}
+.keyboard button.segment {font-size:20px; font-weight:500;}
+.keyboard .key-index {margin:5px 0 0 11px; font-size:14px; font-weight:500; color:#536e8c;}
+.keyboard .t9-footer button {font-size:15px; box-shadow:none;}
+.keyboard .t9-footer button:not(.fn) {font-size:21px;}
+.keyboard .suggestions {background:#f7faff; border-radius:10px;}
+.keyboard .suggestions button {background:transparent; font-size:18px; box-shadow:none;}
+.keyboard .suggestions button.first-choice {font-weight:700; color:#105ec5;}
+.keyboard .suggestions button.bar-action {min-width:44px; color:#486581; font-size:21px;}
+.keyboard .suggestions button:disabled {opacity:0.3;}
+.keyboard .suggestions button:hover {background:#edf4ff;}
+.keyboard .suggestions button:active {background:#c4dfff;}
+.keyboard .suggestions button.punct {font-size:17px;color:#435c79;}
+.keyboard .suggestions separator {background:#cbd8e8;}
+.keyboard .suggestions .spelling {font-size:14px;color:#415b7a;}
 entry, passwordentry {min-height:42px;}
 scale {min-height:32px;}
 scale highlight {background:#1763c6;}
