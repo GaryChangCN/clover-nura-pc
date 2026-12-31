@@ -15,6 +15,14 @@
 - `clover-pd.ko` 仅用于带电扩展坞测试。先卸载另一个模块。采用内核 TCPM 和固定版本的 Qualcomm PD PHY 实现，限制为 5 V 受电端，支持协商数据角色，不申请电源角色交换。仅在已确认接入支持 PD 的扩展坞后测试数据角色交换。不能对电脑或普通充电器强制切主机。不能用分线并接两个电源。
 - 两个模块会竞争同一个平台设备。每次都要核对实际绑定的驱动，不能仅凭 `insmod` 返回值判断成功。更换模块前先拔下外设、卸载已挂载的存储，确认本机不再输出 VBUS。
 
+## 通用键盘测试
+
+在开发机用 `rustc --edition 2021 --target aarch64-unknown-linux-musl -O kernel/usb/keyboard-check.rs -o keyboard-check` 编译测试程序，需要已配置的目标链接器。以下测试在平板本地使用管理员权限，不读取实体键盘按键。
+
+- 直接运行 `keyboard-check`，通过 UHID 创建临时键盘。只有 udev 将它识别为键盘、设备路径和随机标记均匹配且成功独占该设备后，才发送测试报告。
+- 测试 USB 枚举时使用同一 ABI 的 Actions 测试模块 `dummy_hcd.ko`。确认没有其他模拟控制器或 HID gadget 占用后，加载 `insmod ./dummy_hcd.ko is_high_speed=0` 并运行 `keyboard-check --usb-loopback`。只绑定 `dummy_udc.0`，不会改动连接电脑的控制器。确认临时 gadget 已清理，再运行 `rmmod dummy_hcd`。测试模块不随镜像安装。
+- `usb-check` 分别统计 HID 总接口数和声明键盘、鼠标启动协议的接口数。复合接收器可能同时报告多种接口，未声明启动协议的键盘也可能正常使用。实物测试还需确认键盘能在应用中输入。
+
 ## 验收依据
 
 分别记录直连、总线供电 Hub、自供电 Hub 和充电扩展坞。主机根集线器与外接 Hub 分开计数。鼠标需确认光标可移动，存储需确认实际读取。边充边用需同时看到主机数据角色、受电角色、已枚举的外设、充电输入和非满电时持续为正的电池电流。仅凭充电图标、单个电流样本或扩展坞亮灯无法验收。实测进度见[硬件记录](../../docs/bring-up.md#clover-usb-host-readiness)。

@@ -1,4 +1,4 @@
-//! Linux arm64 only. Exercise hid-generic and evdev with an isolated UHID keyboard.
+//! Linux arm64 only. Exercise hid-generic and evdev with UHID or USB loopback.
 //! Never open physical keyboards or send reports before grabbing our own device.
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -29,7 +29,7 @@ const DESCRIPTOR: &[u8] = &[
 
 fn send(fd: &mut File, data: &[u8]) -> io::Result<()> {
     if fd.write(data)? != data.len() {
-        return Err(io::Error::other("short UHID write"));
+        return Err(io::Error::other("short HID write"));
     }
     Ok(())
 }
@@ -51,7 +51,68 @@ fn text(path: impl AsRef<Path>) -> String {
     fs::read_to_string(path).unwrap_or_default().trim().into()
 }
 
-fn grab_own_keyboard(tag: &str) -> io::Result<File> {
+// Only use the kernel dummy UDC. Never bind this function to the tablet port.
+const GADGET: &str = "/sys/kernel/config/usb_gadget/clover-keyboard-check";
+const DUMMY: &str = "dummy_udc.0";
+struct Loopback;
+impl Drop for Loopback {
+    fn drop(&mut self) {
+        let dir = Path::new(GADGET);
+        if text(dir.join("UDC")) == DUMMY {
+            let _ = fs::write(dir.join("UDC"), "\n");
+        }
+        let _ = fs::remove_file(dir.join("configs/c.1/hid.test"));
+        for path in ["configs/c.1", "functions/hid.test", "strings/0x409"] {
+            let _ = fs::remove_dir(dir.join(path));
+        }
+        let _ = fs::remove_dir(dir);
+    }
+}
+fn loopback(tag: &str) -> io::Result<(Loopback, File)> {
+    let dir = Path::new(GADGET);
+    if !Path::new("/sys/class/udc/dummy_udc.0")
+        .canonicalize()?
+        .starts_with("/sys/devices/platform/dummy_udc.0")
+        || Path::new("/dev/hidg0").exists()
+    {
+        return Err(io::Error::other(
+            "need an unused dummy_udc.0 and HID function",
+        ));
+    }
+    fs::create_dir(dir)?;
+    let guard = Loopback;
+    for path in ["strings/0x409", "configs/c.1", "functions/hid.test"] {
+        fs::create_dir(dir.join(path))?;
+    }
+    for (path, val) in [
+        ("idVendor", "0x1d6b"),
+        ("idProduct", "0x0104"),
+        ("strings/0x409/serialnumber", tag),
+        ("strings/0x409/product", "Clover test keyboard"),
+        ("functions/hid.test/subclass", "1"),
+        ("functions/hid.test/protocol", "1"),
+        ("functions/hid.test/report_length", "8"),
+    ] {
+        fs::write(dir.join(path), val)?;
+    }
+    fs::write(dir.join("functions/hid.test/report_desc"), DESCRIPTOR)?;
+    std::os::unix::fs::symlink(
+        dir.join("functions/hid.test"),
+        dir.join("configs/c.1/hid.test"),
+    )?;
+    fs::write(dir.join("UDC"), DUMMY)?;
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end && !Path::new("/dev/hidg0").exists() {
+        std::thread::sleep(WAIT);
+    }
+    let f = OpenOptions::new()
+        .write(true)
+        .custom_flags(NONBLOCK | NOFOLLOW)
+        .open("/dev/hidg0")?;
+    Ok((guard, f))
+}
+
+fn grab_own_keyboard(tag: &str, usb: bool) -> io::Result<File> {
     let end = Instant::now() + Duration::from_secs(4);
     while Instant::now() < end {
         for entry in fs::read_dir("/sys/class/input")?.flatten() {
@@ -62,9 +123,12 @@ fn grab_own_keyboard(tag: &str) -> io::Result<File> {
             let Ok(node) = entry.path().canonicalize() else {
                 continue;
             };
-            if !node.starts_with("/sys/devices/virtual/misc/uhid")
-                || text(node.join("device/uniq")) != tag
-            {
+            let root = if usb {
+                "/sys/devices/platform/dummy_hcd.0"
+            } else {
+                "/sys/devices/virtual/misc/uhid"
+            };
+            if !node.starts_with(root) || text(node.join("device/uniq")) != tag {
                 continue;
             }
             let dev = text(node.join("dev"));
@@ -90,16 +154,23 @@ fn grab_own_keyboard(tag: &str) -> io::Result<File> {
         }
         std::thread::sleep(WAIT);
     }
-    Err(io::Error::other("UHID keyboard not classified by udev"))
+    Err(io::Error::other("test keyboard not classified by udev"))
 }
 
-fn report(hid: &mut File, modifiers: u8, usage: u8) -> io::Result<()> {
+fn report(hid: &mut File, usb: bool, modifiers: u8, usage: u8) -> io::Result<()> {
     let mut data = [0; 14];
     data[..4].copy_from_slice(&INPUT2.to_ne_bytes());
     data[4..6].copy_from_slice(&8u16.to_ne_bytes());
     data[6] = modifiers;
     data[8] = usage;
-    send(hid, &data)
+    if usb {
+        if text(Path::new(GADGET).join("UDC")) != DUMMY {
+            return Err(io::Error::other("loopback disconnected"));
+        }
+        send(hid, &data[6..])
+    } else {
+        send(hid, &data)
+    }
 }
 
 fn expect(event: &mut File, keys: &[u16], value: i32) -> io::Result<()> {
@@ -139,9 +210,20 @@ fn main() -> io::Result<()> {
     if tag.len() != 43 {
         return Err(io::Error::other("no test identifier"));
     }
-    let mut hid = OpenOptions::new().write(true).open("/dev/uhid")?;
-    create(&mut hid, &tag)?;
-    let mut event = grab_own_keyboard(&tag)?;
+    let usb = match std::env::args().nth(1).as_deref() {
+        None => false,
+        Some("--usb-loopback") => true,
+        _ => return Err(io::Error::other("expected --usb-loopback or no argument")),
+    };
+    let (guard, mut hid) = if usb {
+        let (guard, hid) = loopback(&tag)?;
+        (Some(guard), hid)
+    } else {
+        let mut hid = OpenOptions::new().write(true).open("/dev/uhid")?;
+        create(&mut hid, &tag)?;
+        (None, hid)
+    };
+    let mut event = grab_own_keyboard(&tag, usb)?;
     // HID usages -> Linux key codes. Check both key down and key up.
     let cases: &[(u8, u8, &[u16])] = &[
         (0, 4, &[30]),
@@ -163,16 +245,18 @@ fn main() -> io::Result<()> {
         (8, 40, &[125, 28]), // Shift+A, Ctrl+Space, Super+Enter
     ];
     for &(modifiers, usage, codes) in cases {
-        report(&mut hid, modifiers, usage)?;
+        report(&mut hid, usb, modifiers, usage)?;
         expect(&mut event, codes, 1)?;
-        report(&mut hid, 0, 0)?;
+        report(&mut hid, usb, 0, 0)?;
         expect(&mut event, codes, 0)?;
     }
     // Destroy the keyboard before releasing the exclusive event reader.
     drop(hid);
+    drop(guard);
     drop(event);
     println!(
-        "UHID keyboard classified by udev, {} press/release cases passed",
+        "{} keyboard classified by udev, {} press/release cases passed",
+        if usb { "USB loopback" } else { "UHID" },
         cases.len()
     );
     Ok(())
