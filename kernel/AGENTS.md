@@ -11,6 +11,6 @@
 
 ## 无线设备
 
-- [lte.rs](../ui/src/lte.rs) 和 [qmi.rs](../ui/src/qmi.rs) 使用 libqmi、libqrtr 和 NetworkManager。保留非漫游检查及单一 WDS 会话。本机 Wi‑Fi 和移动数据测试按[项目授权](../AGENTS.md#实机与发布边界)执行。替换正在拨号的程序前用旧版断开。复测时确认 HTTPS 流量实际经过 clover4g。
+- [lte.rs](../ui/src/lte.rs) 和 [qmi.rs](../ui/src/qmi.rs) 使用 libqmi、libqrtr 和 NetworkManager。保留非漫游检查。允许一条普通上网 WDS 会话（`clover4g`，mux 1）和一条由基带请求的独立 IPv6 IMS 会话（`cloverims`，mux 2）并行。IMS 仅使用 `ims` 接入点，不接管默认路由或 DNS。IMS 不可用时保留上网连接。关闭移动数据时释放两条会话。本机 Wi‑Fi 和移动数据测试按[项目授权](../AGENTS.md#实机与发布边界)执行。替换正在拨号的程序前用旧版断开。复测时核对 IMS 注册、默认路由、关闭后的清理，并确认 HTTPS 流量实际经过 `clover4g`。
 - IPA2 蓝牙启动需要延迟初始化 WCN3990，控制器通常约 35 秒后就绪。保持 [bt-start.sh](bt-start.sh) 与 [解除软锁工具](../ui/src/bt_unblock.rs) 的调用顺序，避免 Blueman 托盘自启。本机可按[项目授权](../AGENTS.md#实机与发布边界)实测开关。核对内核已修复短厂商事件漏解锁后再做多轮测试，若固件超时则停止重试并检查内核线程。
 - BlueZ 扫描采用限时异步快照，避免逐条同步查询或为每条广播创建控件。只对用户选定并确认的设备发起配对。区分扫描、配对、重连和实际键鼠操作的验证结果。

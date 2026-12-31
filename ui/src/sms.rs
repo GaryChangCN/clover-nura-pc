@@ -65,11 +65,14 @@ fn save(dir: &Path, msg: &Message, id: &[u8]) -> io::Result<bool> {
     result
 }
 fn incoming(data: &[u8]) -> io::Result<bool> {
+    store_delivery(&folder(), data)
+}
+fn store_delivery(dir: &Path, data: &[u8]) -> io::Result<bool> {
     let Some(p) = pdu::decode(data) else {
         return Err(io::ErrorKind::InvalidData.into());
     };
     save(
-        &folder(),
+        dir,
         &Message {
             peer: p.peer,
             body: p.body,
@@ -88,7 +91,7 @@ fn now() -> String {
 }
 fn send(to: &str, body: &str) -> Result<(), &'static str> {
     let pdu = pdu::submit(to, body).ok_or("请检查号码和正文")?;
-    let ims = wms::transport().map_err(|_| "未注册短信服务，未发送。请检查短信专用模式后刷新")?;
+    let ims = wms::transport().map_err(|_| "未注册短信服务，未发送。请检查移动数据后刷新")?;
     let mut client = wms::Client::open().map_err(|_| "短信服务不可用，未发送")?;
     client
         .submit(&pdu, ims)
@@ -520,81 +523,82 @@ pub fn number_row(group: &gtk::Box) {
 
 pub fn mode_row(s: &Rc<Settings>, group: &gtk::Box, page: &'static str) {
     let sms = Path::new("/sys/class/net/cloverims").exists();
-    let data = Path::new("/sys/class/net/clover4g").exists();
+    if Path::new("/sys/class/net/clover4g").exists() {
+        if page == "mobile" {
+            let row = setting(
+                "phone-symbolic",
+                "短信",
+                if sms {
+                    "随移动数据连接，使用独立的 IMS 通道"
+                } else {
+                    "IMS 接口不可用，移动数据仍可使用"
+                },
+            );
+            let owner = Rc::downgrade(s);
+            row.append(&button("查看短信", move || {
+                if let Some(s) = owner.upgrade() {
+                    s.open("sms")
+                }
+            }));
+            add_row(group, &row);
+        }
+        return;
+    }
     let row = setting(
         "phone-symbolic",
         "短信专用模式",
         if sms {
             "保持短信注册，上网请用 Wi-Fi"
-        } else if data {
-            "请先关闭移动数据，Wi-Fi 仍可用"
         } else {
-            "通过 IMS 收发短信，不能同时用 4G 上网"
+            "只使用短信时开启。开启移动数据也可收发短信"
         },
     );
     let owner = Rc::downgrade(s);
-    let toggle = button(
-        if sms {
-            "关闭"
-        } else if data {
-            "移动数据"
-        } else {
-            "开启"
-        },
-        move || {
-            let Some(s) = owner.upgrade() else { return };
-            if data && !sms {
-                s.open("mobile");
-                return;
-            }
-            if s.busy.get() {
-                return;
-            }
-            s.lock(true);
-            spawn(async move {
-                let confirmed = settings::confirm(
-                    &s.win,
-                    if sms {
-                        "关闭短信专用模式？"
-                    } else {
-                        "开启短信专用模式？"
-                    },
-                    if sms {
-                        "将断开 IMS。之后可重新开启移动数据。"
-                    } else {
-                        "仅在非漫游网络上连接。普通上网需要 Wi-Fi。收发短信可能计费。"
-                    },
-                )
-                .await;
-                if !confirmed {
-                    s.lock(false);
-                    return;
-                }
-                s.message("正在切换短信专用模式…");
-                let result = gio::spawn_blocking(move || {
-                    std::process::Command::new("/usr/bin/pkexec")
-                        .args([
-                            "--disable-internal-agent",
-                            "/usr/local/sbin/clover-lte",
-                            if sms { "sms-off" } else { "on" },
-                        ])
-                        .args((!sms).then_some("--sms-only"))
-                        .status()
-                        .is_ok_and(|v| v.success())
-                })
-                .await;
+    let toggle = button(if sms { "关闭" } else { "开启" }, move || {
+        let Some(s) = owner.upgrade() else { return };
+        if s.busy.get() {
+            return;
+        }
+        s.lock(true);
+        spawn(async move {
+            let confirmed = settings::confirm(
+                &s.win,
+                if sms {
+                    "关闭短信专用模式？"
+                } else {
+                    "开启短信专用模式？"
+                },
+                if sms {
+                    "将断开 IMS。之后可重新开启移动数据。"
+                } else {
+                    "仅在非漫游网络上连接。普通上网需要 Wi-Fi。收发短信可能计费。"
+                },
+            )
+            .await;
+            if !confirmed {
                 s.lock(false);
-                s.open(page);
-                if !matches!(result, Ok(true)) {
-                    s.message("未能切换，请检查当前连接和管理员验证")
-                }
+                return;
+            }
+            s.message("正在切换短信专用模式…");
+            let result = gio::spawn_blocking(move || {
+                std::process::Command::new("/usr/bin/pkexec")
+                    .args([
+                        "--disable-internal-agent",
+                        "/usr/local/sbin/clover-lte",
+                        if sms { "sms-off" } else { "on" },
+                    ])
+                    .args((!sms).then_some("--sms-only"))
+                    .status()
+                    .is_ok_and(|v| v.success())
             })
-        },
-    );
-    if data && page == "mobile" {
-        toggle.set_sensitive(false);
-        toggle.set_label("已停用")
-    }
+            .await;
+            s.lock(false);
+            s.open(page);
+            if !matches!(result, Ok(true)) {
+                s.message("未能切换，请检查当前连接和管理员验证")
+            }
+        })
+    });
     toggle.set_valign(gtk::Align::Center);
     row.append(&toggle);
     add_row(group, &row);
@@ -638,6 +642,11 @@ pub fn page(s: &Rc<Settings>, body: &gtk::Box) {
                 Ok(Ok(true)) => "短信服务已注册 · IMS",
                 Ok(Ok(false)) => "短信服务已注册 · 3GPP",
                 _ if pending => "正在注册 IMS 短信…",
+                _ if !Path::new("/sys/class/net/clover4g").exists()
+                    && !Path::new("/sys/class/net/cloverims").exists() =>
+                {
+                    "请开启移动数据或短信专用模式"
+                }
                 _ => "尚未注册短信服务",
             });
             if !pending {
@@ -734,4 +743,25 @@ fn private_history() {
         assert_eq!(f.metadata().unwrap().permissions().mode() & 0o777, 0o600)
     }
     fs::remove_dir_all(dir).unwrap()
+}
+
+#[test]
+fn received_text_survives_reopening_and_retransmission() {
+    let dir = std::env::temp_dir().join(format!("clover-sms-{}", glib::uuid_string_random()));
+    // Synthetic SMS-DELIVER, international sender, UCS-2, no network or real inbox.
+    let data = [
+        0, 0, 3, 145, 0x21, 0xf3, 0, 8, 0x62, 0x21, 0x13, 0x21, 0x41, 0, 0, 10, 0x6d, 0x4b, 0x8b,
+        0xd5, 0, 48, 0, 55, 0, 49,
+    ];
+    assert!(store_delivery(&dir, &data[..data.len() - 1]).is_err());
+    assert!(store_delivery(&dir, &data).unwrap());
+    assert!(!store_delivery(&dir, &data).unwrap());
+    let entries = history(&dir).unwrap();
+    assert_eq!(entries.len(), 1);
+    let m = &entries[0].msg;
+    assert_eq!(m.body, "测试071");
+    assert!(!m.out);
+    assert_eq!(m.peer, "+123");
+    assert!(pdu::submit(&m.peer, "收到").is_some());
+    fs::remove_dir_all(dir).unwrap();
 }

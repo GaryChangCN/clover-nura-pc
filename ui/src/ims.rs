@@ -1,6 +1,6 @@
 //! QMI IMS Data, service 770 v1. Protocol reference: postmarketOS 81voltd.
 //! Only the modem can request its dedicated IPv6 IMS bearer. The host
-//! installs neither a route nor DNS from this bearer.
+//! installs neither a default route nor DNS from this bearer.
 use crate::qrtr::{frame, invalid, le16, tlv, Addr, Client, Socket, CTRL};
 use std::{
     io::{self, Result},
@@ -50,6 +50,13 @@ impl Link {
         let sub = id(fields, 19)?;
         if sub != 1u32.to_le_bytes() {
             return Err(invalid());
+        }
+        // The modem can ask to reconnect long after the initial LTE attach.
+        let home = crate::modem("--nas-get-serving-system")
+            .ok()
+            .is_some_and(|s| crate::registered(&s).unwrap_or(false));
+        if !home {
+            return Err(io::ErrorKind::NotConnected.into());
         }
         let mut client = Client::connect(1)?;
         client.request(0xa2, &[(0x10, &[4, 0, 0, 0, 1, 0, 0, 0]), (0x11, &[2])])?;

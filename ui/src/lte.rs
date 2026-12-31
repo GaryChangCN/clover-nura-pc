@@ -217,7 +217,11 @@ fn configure(
     ]);
     if up.is_ok() && !stopping.get() {
         println!("LTE connected");
-        events.run()
+        // Never let an unavailable IMS service interrupt internet access.
+        let _ims = ImsSession::start(None).map_err(|_| eprintln!("IMS unavailable"));
+        if !stopping.get() {
+            events.run()
+        }
     }
     let cleanup = nm(&["connection", "delete", "id", PROFILE]);
     up?;
@@ -228,43 +232,59 @@ const IMS_LINK: &str = "cloverims";
 fn ims_active() -> bool {
     Path::new("/sys/class/net/cloverims").exists()
 }
-fn ims_session(events: &glib::MainLoop) -> Result<()> {
-    ip(&[
-        "link",
-        "add",
-        "link",
-        "rmnet_ipa0",
-        "name",
-        IMS_LINK,
-        "type",
-        "rmnet",
-        "mux_id",
-        "2",
-    ])?;
-    let result = (|| -> Result<()> {
+struct ImsSession {
+    stop: Option<std::os::unix::net::UnixStream>,
+    worker: Option<std::thread::JoinHandle<std::io::Result<()>>>,
+}
+impl Drop for ImsSession {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(worker) = self.worker.take() {
+            if !matches!(worker.join(), Ok(Ok(()))) {
+                eprintln!("IMS service stopped unexpectedly")
+            }
+        }
+        if ip(&["link", "del", IMS_LINK]).is_err() {
+            eprintln!("IMS interface cleanup failed")
+        }
+    }
+}
+impl ImsSession {
+    fn start(quit_on_exit: Option<glib::MainLoop>) -> Result<Self> {
+        ip(&[
+            "link",
+            "add",
+            "link",
+            "rmnet_ipa0",
+            "name",
+            IMS_LINK,
+            "type",
+            "rmnet",
+            "mux_id",
+            "2",
+        ])?;
+        let mut session = Self {
+            stop: None,
+            worker: None,
+        };
         nm(&["device", "set", IMS_LINK, "managed", "no"])?;
         // IMS needs IPv6 neighbor discovery, but must never become
         // the host's default gateway, even in the absence of Wi-Fi.
         fs::write("/proc/sys/net/ipv6/conf/cloverims/accept_ra_defrtr", "0")?;
         ip(&["link", "set", IMS_LINK, "mtu", "1420", "up"])?;
         let (stop, control) = std::os::unix::net::UnixStream::pair()?;
-        let main = events.clone();
-        let worker = std::thread::Builder::new()
-            .name("ims-data".into())
-            .spawn(move || {
+        session.stop = Some(stop);
+        session.worker = Some(std::thread::Builder::new().name("ims-data".into()).spawn(
+            move || {
                 let result = ims::serve(control);
-                glib::idle_add_once(move || main.quit());
+                if let Some(main) = quit_on_exit {
+                    glib::idle_add_once(move || main.quit());
+                }
                 result
-            })?;
-        events.run();
-        drop(stop);
-        worker.join().map_err(|_| "IMS service stopped")??;
-        Ok(())
-    })();
-    let cleanup = ip(&["link", "del", IMS_LINK]);
-    result?;
-    cleanup?;
-    Ok(())
+            },
+        )?);
+        Ok(session)
+    }
 }
 fn session(options: &[String]) -> Result<()> {
     let lock = lock("/run/clover-session.lock")?;
@@ -291,7 +311,11 @@ fn session(options: &[String]) -> Result<()> {
     ip(&["link", "set", "rmnet_ipa0", "up"])?;
     let result = (|| -> Result<()> {
         if options.iter().any(|v| v == "--sms-only") {
-            return ims_session(&events);
+            let _ims = ImsSession::start(Some(events.clone()))?;
+            if !stopping.get() {
+                events.run()
+            }
+            return Ok(());
         }
         ip(&[
             "link",
@@ -437,12 +461,11 @@ fn main() -> Result<()> {
     if arg == "status" {
         println!(
             "{}",
-            if ims_active() {
-                "短信专用连接已开启"
-            } else if active()? {
-                "4G 已连接"
-            } else {
-                "4G 未连接"
+            match (active()?, ims_active()) {
+                (true, true) => "4G 已连接 · IMS 接口已开启",
+                (true, false) => "4G 已连接",
+                (false, true) => "短信专用连接已开启",
+                (false, false) => "4G 未连接",
             }
         );
         return Ok(());
@@ -456,7 +479,7 @@ fn main() -> Result<()> {
     let _guard = lock("/run/clover-lte.lock")?;
     let pid = session_pid();
     let op = if arg == "sms-off" {
-        if !ims_active() {
+        if !ims_active() || Path::new("/sys/class/net/clover4g").exists() {
             return Err("未开启短信专用模式".into());
         }
         "off"
@@ -486,7 +509,13 @@ fn main() -> Result<()> {
             Err("断开超时".into())
         }
         ("off", None) if !active()? && !ims_active() => Ok(()),
-        ("on", Some(_)) if options == ["--sms-only"] && ims_active() => Ok(()),
+        ("on", Some(_))
+            if options == ["--sms-only"]
+                && ims_active()
+                && !Path::new("/sys/class/net/clover4g").exists() =>
+        {
+            Ok(())
+        }
         ("on", Some(_)) if options != ["--sms-only"] && active()? => {
             println!("4G 已连接");
             Ok(())
@@ -539,4 +568,42 @@ fn validate_lease() {
         assert!(Lease::new(0xc0000202, mask, gw, [Some(1), None]).is_err())
     }
     assert!(Lease::new(0xc0000202, 0xffffff00, 0xc0000201, [None, None]).is_err())
+}
+
+#[test]
+#[ignore = "requires Clover with both mobile internet and IMS registered"]
+fn concurrent_mobile_services() {
+    // Only observe a connection established by the user. Do not dial or send SMS.
+    assert!(active().unwrap() && ims_active());
+    for (name, mux) in [(LINK, 1), (IMS_LINK, 2)] {
+        let info = ip(&["-d", "-o", "link", "show", name]).unwrap();
+        assert!(info
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|a| a[0] == "mux_id" && a[1].parse::<u8>().ok() == Some(mux)));
+    }
+    for family in ["-4", "-6"] {
+        assert!(
+            ip(&[family, "route", "show", "table", "all", "default", "dev", IMS_LINK])
+                .unwrap()
+                .trim()
+                .is_empty()
+        );
+    }
+    assert!(nm(&["-g", "IP4.DNS,IP6.DNS", "device", "show", IMS_LINK])
+        .unwrap()
+        .trim()
+        .is_empty());
+    let mut ims = qrtr::Client::connect(0x21).unwrap();
+    ims.request(0x33, &[(0x10, &0u32.to_le_bytes())]).unwrap();
+    for (cmd, tag) in [(0x20, 0x12), (0x21, 0x10)] {
+        let state = ims.request(cmd, &[]).unwrap();
+        assert_eq!(qrtr::tlv(&state, tag).unwrap(), 2u32.to_le_bytes());
+    }
+    let nas = qrtr::Client::connect(3)
+        .unwrap()
+        .request(0x4d, &[])
+        .unwrap();
+    assert_eq!(qrtr::tlv(&nas, 0x38).unwrap(), 1u32.to_le_bytes());
 }

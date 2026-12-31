@@ -951,9 +951,9 @@ fn mobile(s: &Page, page: &gtk::Box) {
                 &s.win,
                 if on { "断开 4G？" } else { "连接 4G？" },
                 if on {
-                    "将结束本次数据连接，基带仍可驻网。需要管理员验证。"
+                    "将断开 4G 上网和 IMS 短信连接，基带仍可驻网。需要管理员验证。"
                 } else {
-                    "将使用 SIM 卡流量，仅在非漫游时连接。需要管理员验证。"
+                    "仅在非漫游时连接 4G 上网和 IMS 短信服务。流量及短信可能计费。"
                 },
             )
             .await
@@ -1012,7 +1012,7 @@ fn mobile(s: &Page, page: &gtk::Box) {
         let on = path.exists();
         let ready = Path::new("/sys/class/net/rmnet_ipa0").exists()
             && Path::new("/usr/local/sbin/clover-lte").exists();
-        let sms = Path::new("/sys/class/net/cloverims").exists();
+        let sms = !on && Path::new("/sys/class/net/cloverims").exists();
         toggle.set_sensitive(!sms && (on || ready));
         toggle.set_label(if on {
             "关闭移动数据"
