@@ -736,3 +736,49 @@ A 35-second RTC wake from s2idle preserved the compositor, Dock, audio server, s
 After a normal reboot the running UI and session binaries matched the development checksums. labwc and the Dock processes started around 17.2 and 19.9 seconds of kernel uptime respectively. Process creation is not equivalent to a usable first frame. A startup ASoC routing warning was still present. The built-in speaker and microphone subsequently appeared, silent playback reached ALSA and the previous volume levels were intact. Both network probes, automatic keyring access, Bluetooth and USB detection passed. Three simulated keyboard toggles changed the tested screen region on opening and restored it on closing. No screenshots were saved.
 
 This is an in-place development installation. The official v0.8.2 release is unchanged. The old UI, Settings launcher, desktop autostart and checksums are retained in a private, root-only backup on the tablet. For this installation, roll back only while the same v0.8.2 component slot is still selected. Check the saved and installed digests, restore those three files using temporary files and atomic renames, then restart the desktop. The original autostart no longer launches the helper. A component-only rollback does not restore system launchers. No kernel, boot, recovery or SD image was written during this work.
+
+### SDM660 CPU frequency scaling
+
+The v0.8.2 IPA2 kernel has no CPUFreq policy on the 8-inch LTE tablet. The [Qualcomm CPRh and OSM v16 series](https://lore.kernel.org/lkml/20261219-cpr3-gfx-v16-0-34de6f321794@oss.qualcomm.com/) describes why SDM660 stays at the bootloader's rates. The optional `test_cpufreq` build backports the CPU portions and [two SAW fixes](https://lkml.iu.edu/2610.2/07335.html) to the pinned kernel. The [kernel patch](../kernel/sdm660-cpufreq.patch) records the revisions. It leaves the GPU driver alone.
+
+| Cluster | DT CPU addresses | Linux CPUs on this tablet | OSM domain | CPRh thread |
+| --- | --- | --- | --- | --- |
+| Silver | 0–3 | 0, 5–7 | 0 | 1 |
+| Gold | 0x100–0x103 | 1–4 | 1 | 0 |
+
+Use the CPU masks reported by the running kernel when measuring. The DT labels cpu0–cpu3 correspond to Gold. The boot CPU is Silver. Neither a higher capacity value nor a driver frequency request proves that the hardware changed rate. Check CPUFreq policies, per-cluster throughput and user-mode PMU counts together. The speed bin and calibration come from the chip. Keep schedutil, TSENS and the existing idle-state guard enabled. The CPU zones request passive cooling at 70 °C.
+
+For a RAM trial on v0.8.2, fetch the verified matching kernel and USB artifacts from Actions. Extract the unmodified compressed ramdisk from the matching generic release boot image. In a fresh temporary directory on the tablet as an ordinary user, run:
+
+```sh
+python3 -I ../stage.py --ram-trial ../kernel.zip "$kernel_sha" "$run_attempt" ../ramdisk --pd ../pd.zip "$usb_sha"
+```
+
+Use the two archive digests from GitHub and the kernel run ID with its attempt number. The PD module must have the matching source, release and vermagic. Only clover-pd enters the RAM module tree. Keep the resulting boot image and the Bluetooth derivative private. Use Fastboot temporary boot and verify that /usr/lib/modules is backed by tmpfs. A normal reboot discards that module tree and returns to the installed kernel.
+
+#### Isolating the change
+
+[Kernel 53006790359-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53006790359) and [USB 53008463380-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53008463380) were built on ARM64 Actions. The first RAM boot added qcom_cpufreq_osm to the module blacklist. Both SAWs and CPRh were bound. Before loading OSM explicitly, a pinned 12 million iteration integer chain took 142–144 ms on Gold and 61 ms on Silver. After loading, two passes took 39–42 ms and 45–47 ms respectively. Gold PMU counts rose from 592–597 to 2,019–2,176 user cycles per microsecond of wall time. These counts include the impact of preemption and frequency transitions.
+
+On the second RAM boot, automatic probing initialized eight Silver and seven Gold OPPs at 10.3 seconds, before labwc and the UI. Both policies used schedutil. The exposed ranges were 300–1,843.2 MHz and 300–2,208 MHz. The scheduler reported capacities of 534 and 1,024. All five CPU thermal zones had a cooling device. No governors, voltages, thermal thresholds or minimum rates were forced for the comparison.
+
+Compared with the installed v0.8.2 kernel on the same eMMC userspace and development UI. Integer workers ran checked chains of one million wrapping multiply, rotate and XOR iterations. The short single-worker tests lasted five seconds per cluster and six seconds unrestricted. The eight-worker test ran for twelve seconds. Five CPU sensors were sampled every 125 ms with an early stop at 67 °C.
+
+| Workload | Installed kernel | Automatic OSM |
+| --- | ---: | ---: |
+| Gold, one worker, M iterations/s | 75.95 | 276.06 |
+| Silver, one worker, M iterations/s | 196.17 | 261.39 |
+| Unrestricted, one worker, M iterations/s | 76.30 | 275.75 |
+| Unrestricted, eight workers, M iterations/s | 1,089.45 | 2,104.99 |
+| Settings → About, first buffer commit | 1,967.5 ms | 649 ms |
+| Foot, first buffer commit | 305 ms | 163.5 ms |
+
+Application results are medians of four fresh-process launches with unrestricted scheduling, interleaved with opposite-order cluster-specific launches. A Settings warm-up was excluded. The measurement ends at the first Wayland buffer commit. The temporary UI placement workaround was disabled on both kernels. The eight-worker CPU temperature started at 29.5 °C and peaked at 36.3 °C on the installed kernel, versus 37.2 °C and 56.5 °C with OSM. These runs cannot predict sustained throughput or battery life.
+
+On the automatic boot the first digital codec MCLK request failed with Q6AFE status 0x16 and -EINVAL. The sound card was missing until the same device was reprobed. Its speaker and microphone routes then appeared and silent playback reached ALSA. A 35-second RTC wake from s2idle preserved the desktop and audio processes and the new frequency policies. This prompted a Clover LTE-only bounded MCLK retry on the next kernel build.
+
+On the same boot, deltas from CPUFreq time_in_state showed 97.8% Silver and 98.1% Gold residency at 300 MHz over 150 seconds without input, including automatic screen blanking. During another 180 seconds entirely screen-off, the figures were 98.6% and 98.0%. CPU sensor readings afterwards were 31.1–33.1 °C. USB remained connected. These are kernel policy counters, not direct measurements of energy consumption or time asleep.
+
+#### Audio timing follow-up
+
+[Kernel 53009279942-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53009279942) and [matching USB module 53012342768-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53012342768) passed the artifact checks. The DTB matched the previous trial byte for byte and the kernel configuration differed only by local version. The digital codec module contains the board check and retry path. A failed initial MCLK enable with -EINVAL permits five retries after 50, 100, 200, 400 and 800 ms. A persistent error still fails probe. No retries run during playback or idle.

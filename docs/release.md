@@ -82,6 +82,8 @@ UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码
 
 公开仓库使用三套手动工作流，无需添加个人访问令牌。要复现 v0.3.1 的硬件功能，在 IPA2 工作流中关闭 `trees_only`，开启 `test_speakers`、`test_camera_bus` 和 `test_camera_sensors`。Rust 与 IPA2 可分别运行，两者成功后再组装桌面镜像。旧版记录中的运行号不能用于本仓库。
 
+构建带 [SDM660 动态调频](bring-up.md#sdm660-cpu-frequency-scaling) 的开发版时，在 v0.8.2 的 IPA2 选项基础上再开启 `test_cpufreq`。必须用这次构建的 ABI 生成配套 USB 模块。临时引导时核对两个 CPUFreq 策略、温控设备、声卡和休眠恢复。复现 v0.8.2 时保持此选项关闭。
+
 1. 整理一批功能，更新 [CHANGELOG](../CHANGELOG.md)。记录上一次已验证的环境，未验证项单列。推送不会触发系统或桌面构建。项目官网由 GitHub Pages 从 main 分支的 docs 目录自动发布。
 2. 需要 LTE 时，优先复用同仓库、主分支、人工触发且成功的 [IPA2 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ipa2.yml) 产物。产物过期或修改内核时，先重新运行该工作流。记录 `RUN_ID-ATTEMPT`，例如运行号 12345 的第二次尝试写作 `12345-2`。
 3. 手动运行 [Rust UI 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ui.yml)。编译和单元测试成功后记录 `RUN_ID-ATTEMPT`。同一份产物包含 clover-ui、clover-rotate、clover-wallpaper、clover-lte、clover-bt-unblock、clover-data、clover-update 和 Clover 修正版 Alacritty。六个辅助程序独立运行，不链接 GTK。二进制不包含个人配置。测试用的 layer-shell 库仅供开发机临时验证，镜像通过 apk 安装系统库。
