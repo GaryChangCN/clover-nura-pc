@@ -379,6 +379,7 @@ impl Dock {
                             return;
                         }
                         d.ctl.send(Request::Resumed);
+                        network::restore();
                         let visible = d.tick.borrow().is_some();
                         d.refresh(visible);
                     }

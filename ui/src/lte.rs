@@ -220,6 +220,25 @@ fn configure(
         LINK,
     ]);
     if up.is_ok() && !stopping.get() {
+        // Suspend removes NM's IPv4 configuration while the WDS session
+        // and its lease stay alive. Allow NM to reapply that same lease.
+        // This RAM-only profile belongs to the session and is removed
+        // on disconnect. Never create another WDS link on resume.
+        if nm(&[
+            "connection",
+            "modify",
+            "--temporary",
+            "id",
+            PROFILE,
+            "connection.autoconnect",
+            "yes",
+            "connection.autoconnect-retries",
+            "2",
+        ])
+        .is_err()
+        {
+            eprintln!("LTE profile resume unavailable");
+        }
         println!("LTE connected");
         // Never let an unavailable IMS service interrupt internet access.
         let _ims = ImsSession::start(None).map_err(|_| eprintln!("IMS unavailable"));
@@ -581,6 +600,8 @@ fn main() -> Result<()> {
             match (active()?, ims_active()) {
                 (true, true) => "4G 已连接 · IMS 接口已开启",
                 (true, false) => "4G 已连接",
+                (false, true) if Path::new("/sys/class/net/clover4g").exists() =>
+                    "4G 路由未就绪 · IMS 接口已开启",
                 (false, true) => "短信专用连接已开启",
                 (false, false) => "4G 未连接",
             }

@@ -23,6 +23,7 @@ struct Snapshot {
     aps: Vec<Ap>,
     resume: Option<((i32, u64, u8), String, String)>,
     disconnected: bool,
+    initializing: bool,
 }
 fn eligible(radio: bool, hw: bool, state: u32, automatic: bool, idle: bool) -> bool {
     radio && hw && state == 30 && automatic && idle
@@ -111,6 +112,7 @@ mod nm {
                     return Some(data);
                 }
                 let active = nm_device_wifi_get_active_access_point(dev);
+                data.initializing = nm_device_get_state(dev) == 20;
                 data.disconnected = eligible(
                     data.enabled,
                     data.hardware,
@@ -204,7 +206,7 @@ pub fn restore() {
             if !s.enabled || !s.hardware {
                 return;
             }
-            if s.device.is_empty() {
+            if s.device.is_empty() || s.initializing {
                 continue;
             }
             if !s.disconnected {
