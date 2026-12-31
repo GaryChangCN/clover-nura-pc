@@ -288,3 +288,5 @@ v0.6.1 出厂软件包清单和 IPA2 配置与本版相同。组件更新可直�
 | `usb_port_run` | [52992552466-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52992552466) | `usb_abi_run` 指向上行内核，桌面工作流的 `usb_tree_run` 留空 |
 
 完整镜像在 `cloverlte-desktop` 中。公开附件只含组件、清单、内核配置和许可信息。`cloverlte-maintenance` 供本地维护使用，包含与完整镜像相同的 IPA2 引导镜像、独立的 `clover-stability` 和校验值。它不包含模块，不能单独安装。**请勿将其中的 boot 直接写入已有系统**，它引用新镜像的根分区 UUID。首次安装请按[安装与验收](#安装与验收)操作，换用完整系统前先阅读[保留数据升级和重刷](#保留数据升级和重刷)。旧版 USB 补丁仅适配对应的旧内核。
+
+[样机升级记录](bring-up.md#v082-on-internal-storage)　平板直连 GitHub 下载超时，改用 USB 传入正式组件，在平板重打包后与公开附件逐字节比对，再切换组件目录。配套内核先临时引导，随后更新内置 boot 并读回。普通重启和浅睡眠唤醒后的联网检查均通过。此次保留原根文件系统，未验证完整镜像全新安装。
