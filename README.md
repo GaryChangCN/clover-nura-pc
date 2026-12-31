@@ -12,6 +12,7 @@
 
 - **触控与键鼠**　从居中的开始菜单搜索应用。点任务栏上的鼠标图标，整块屏幕就能当触摸板，三指触摸即可退出。
 - **中文输入**　屏幕键盘可在[全键盘和九宫格拼音](docs/usage.md#键盘与语音)之间切换。在可拖动的输入浮标上还可启用[云端语音识别](docs/voice.md)。
+- **移动网络**　用 [2.4 GHz 热点](docs/usage.md#移动热点)分享 4G，在独立的[短信应用](docs/usage.md#短信)里收发中文短信。短信依赖运营商 IMS 服务，暂不支持接打电话。
 - **浏览与开发**　Firefox 使用 GPU 渲染，已实测[本地 720p 和 1080p H.264 硬解](docs/bring-up.md#firefox-venus-h264)。默认终端为 Foot，另有 Alacritty、Git、htop、[OpenSSH](docs/usage.md#远程登录) 和 OpenCode 命令行。
 - **个人数据迁移**　日常桌面更新沿用原主目录。重刷前可用 [clover-data](docs/release.md#保留数据升级和重刷) 离线备份文件、Firefox 配置和密钥环，校验后迁回新系统。
 
