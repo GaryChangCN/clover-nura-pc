@@ -25,6 +25,9 @@ cd linux
 test "$(git rev-parse HEAD)" = "$(cat "$abi/source.txt")"
 git apply --unidiff-zero ../kernel/msft-vendor-unlock.patch
 git apply --unidiff-zero ../kernel/ipa-header-owner.patch
+if grep -qx CONFIG_ARM_QCOM_CPUFREQ_OSM=m "$abi/config"; then
+  git apply --unidiff-zero ../kernel/sdm660-cpufreq.patch
+fi
 if grep -qx CONFIG_VIDEO_OV13855=m "$abi/config"; then
   git apply --unidiff-zero ../kernel/camera/Kbuild.patch
   git apply --unidiff-zero ../kernel/camera/camss-660.patch

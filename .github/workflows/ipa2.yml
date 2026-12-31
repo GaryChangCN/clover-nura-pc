@@ -10,6 +10,10 @@ on:
         description: "Optional · build just the USB module for a successful test_usb run (ID-attempt)"
         type: string
         default: ""
+      test_cpufreq:
+        description: "8-inch LTE only · SDM660 CPRh, OSM CPU frequency scaling and thermal limits"
+        type: boolean
+        default: false
       test_usb:
         description: "8-inch LTE only · USB role-switch test, default to device"
         type: boolean
@@ -68,6 +72,7 @@ jobs:
         if: inputs.usb_abi_run == ''
         env:
           CLOVER_TEST_USB: ${{ inputs.test_usb }}
+          CLOVER_TEST_CPUFREQ: ${{ inputs.test_cpufreq }}
           CLOVER_TREES_ONLY: ${{ inputs.trees_only }}
           CLOVER_TEST_SPEAKERS: ${{ inputs.test_speakers }}
           CLOVER_TEST_VOICE: ${{ inputs.test_voice }}

@@ -16,6 +16,10 @@ git apply --unidiff-zero ../kernel/ipa-header-owner.patch
 scripts/config --set-str LOCALVERSION "-clover-ipa2-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
   -d LOCALVERSION_AUTO -d WERROR -d DEBUG_INFO -d DEBUG_INFO_BTF -d DEBUG_INFO_BTF_MODULES \
   -d DEBUG_INFO_DWARF5 -e DEBUG_INFO_NONE -e QCOM_BAM_DMA -m QCOM_IPA -m RMNET
+if [[ ${CLOVER_TEST_CPUFREQ:-false} = true ]]; then
+  git apply --unidiff-zero ../kernel/sdm660-cpufreq.patch
+  scripts/config -e QCOM_SPM -m QCOM_CPRH -m ARM_QCOM_CPUFREQ_OSM
+fi
 if [[ ${CLOVER_TEST_CAMERA_SENSORS:-false} = true ]]; then
   CLOVER_TEST_CAMERA_BUS=true
   git apply --unidiff-zero ../kernel/camera/Kbuild.patch
@@ -32,6 +36,11 @@ if [[ ${CLOVER_TEST_VOICE:-false} = true ]]; then
   scripts/config -m SND_SOC_QDSP6_Q6VOICE
 fi
 make -s olddefconfig
+if [[ ${CLOVER_TEST_CPUFREQ:-false} = true ]]; then
+  for option in QCOM_SPM=y QCOM_CPRH=m ARM_QCOM_CPUFREQ_OSM=m CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y QCOM_TSENS=y CPU_FREQ_THERMAL=y; do
+    grep -x "CONFIG_$option" .config || { echo "Missing $option"; exit 1; }
+  done
+fi
 for option in MMC_BLOCK=y MMC_SDHCI_MSM=y EXT4_FS=y RD_ZSTD=y QCOM_BAM_DMA=y QCOM_IPA=m RMNET=m QCOM_Q6V5_MSS=m DRM_MSM=m DRM_PANEL_NOVATEK_NT51021=m TOUCHSCREEN_EDT_FT5X06=m; do
   grep -x "CONFIG_$option" .config || { echo "Missing $option"; exit 1; }
 done

@@ -35,6 +35,7 @@
 !/kernel/config-sdm660
 !/kernel/msft-vendor-unlock.patch
 !/kernel/ipa-header-owner.patch
+!/kernel/sdm660-cpufreq.patch
 !/kernel/q6voice-clover.patch
 !/kernel/q6voice.sha256
 !/kernel/clover-voice.dtsi
