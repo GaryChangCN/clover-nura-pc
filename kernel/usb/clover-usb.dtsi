@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // SDM660 USB2 wiring and clocks from sdm630.dtsi and the Clover board.
 // Use the flat QCOM glue for QSCRATCH transitions on USB role changes.
+#include <dt-bindings/usb/pd.h>
 /delete-node/ &usb3;
 
 &{/soc@0} {
@@ -38,6 +39,11 @@
         usb-role-switch;
         role-switch-default-mode = "peripheral";
         status = "okay";
+        port {
+            clover_data: endpoint {
+                remote-endpoint = <&clover_connector>;
+            };
+        };
     };
 };
 
@@ -46,12 +52,38 @@
         // Only the port events. The SMB2 charger retains USBIN and ICL.
         typec@1300 {
             compatible = "xiaomi,clover-pm660-usb";
-            reg = <0x1300>;
+            reg = <0x1300>, <0x1700>;
+            vdd-pdphy-supply = <&vreg_l7b_3p125>;
             interrupts = <0x0 0x13 0x7 IRQ_TYPE_EDGE_RISING>,
                          <0x0 0x11 0x0 IRQ_TYPE_EDGE_RISING>,
-                         <0x0 0x11 0x1 IRQ_TYPE_EDGE_RISING>;
-            interrupt-names = "type-c-change", "otg-fail", "otg-overcurrent";
+                         <0x0 0x11 0x1 IRQ_TYPE_EDGE_RISING>,
+                         <0x0 0x17 0x0 IRQ_TYPE_EDGE_RISING>,
+                         <0x0 0x17 0x1 IRQ_TYPE_EDGE_RISING>,
+                         <0x0 0x17 0x2 IRQ_TYPE_EDGE_RISING>,
+                         <0x0 0x17 0x3 IRQ_TYPE_EDGE_RISING>,
+                         <0x0 0x17 0x4 IRQ_TYPE_EDGE_RISING>,
+                         <0x0 0x17 0x5 IRQ_TYPE_EDGE_RISING>,
+                         <0x0 0x17 0x6 IRQ_TYPE_EDGE_RISING>;
+            interrupt-names = "type-c-change", "otg-fail", "otg-overcurrent",
+                              "sig-tx", "sig-rx", "msg-tx", "msg-rx", "msg-tx-failed",
+                              "msg-tx-discarded", "msg-rx-discarded";
             usb-controller = <&clover_usb>;
+
+            // Used only by the separate, sink-only TCPM trial driver.
+            // The passive OTG driver does not register a PD policy.
+            connector {
+                compatible = "usb-c-connector";
+                power-role = "sink";
+                data-role = "dual";
+                pd-revision = /bits/ 8 <2 0 1 3>;
+                sink-pdos = <PDO_FIXED(5000, 1500, PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)>;
+                op-sink-microwatt = <2500000>;
+                port {
+                    clover_connector: endpoint {
+                        remote-endpoint = <&clover_data>;
+                    };
+                };
+            };
         };
     };
 };

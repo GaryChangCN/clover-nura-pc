@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Xiaomi Clover LTE, PM660 SMB2 Type-C port. The charger owns USBIN;
+ * borrow input suspend only for the duration of local boost.
+ * Register definitions and soft-start sequence based on Xiaomi's
+ * clover-o-oss drivers/power/supply/qcom/{smb-reg.h,smb-lib.c}.
+ */
+#include <linux/delay.h>
+#include <linux/interrupt.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
+#include <linux/regmap.h>
+#include <linux/usb/role.h>
+#include <linux/workqueue.h>
+
+#define OTG_STATUS	0x1109
+#define SOFTSTART_DONE	BIT(3)
+#define OTG_RT		0x1110
+#define OTG_FAULT	GENMASK(2, 0)
+#define OTG_CMD		0x1140
+#define OTG_ENABLE	BIT(0)
+#define OTG_LIMIT	0x1152
+#define LIMIT_MASK	GENMASK(2, 0)
+#define OTG_CFG		0x1153
+#define HW_SOURCE	BIT(1)
+#define CONCURRENT	BIT(0)
+#define OTG_ENG		0x11c0
+#define HALT_EIGHTH	BIT(0)
+#define OTG_SEC_ACCESS	0x11d0
+#define CC_DFP		0x130c
+#define RD_OPEN		BIT(3)
+#define CC_STATUS	0x130e
+#define DFP		BIT(7)
+#define VBUS		BIT(6)
+#define VBUS_ERROR	BIT(5)
+#define DEBOUNCED	BIT(4)
+#define AUDIO		BIT(3)
+#define VCONN_ERROR	BIT(2)
+#define ATTACHED	BIT(0)
+#define USBIN_RT	0x1310
+#define PLUGIN		BIT(4)
+#define USBIN_CMD	0x1340
+#define SUSPEND_INPUT	BIT(0)
+
+static bool source;
+module_param(source, bool, 0400);
+MODULE_PARM_DESC(source, "Allow PM660 boost on a confirmed passive Rd/Open adapter");
+
+struct clover_port {
+	struct device *dev;
+	struct regmap *map;
+	struct usb_role_switch *sw;
+	struct delayed_work work;
+	struct mutex lock;
+	int cc_irq;
+	bool stopped, fault, host, borrowed, boosting;
+	unsigned int saved_limit, saved_eng;
+};
+
+struct sample {
+	unsigned int cc, dfp, input, fault;
+};
+
+static int sample_port(struct clover_port *p, struct sample *s)
+{
+	int ret;
+
+	ret = regmap_read(p->map, CC_DFP, &s->dfp);
+	if (!ret)
+		ret = regmap_read(p->map, USBIN_RT, &s->input);
+	if (!ret)
+		ret = regmap_read(p->map, OTG_RT, &s->fault);
+	if (!ret)
+		ret = regmap_read(p->map, CC_STATUS, &s->cc);
+	return ret;
+}
+
+static bool passive(const struct sample *s)
+{
+	return (s->cc & (DFP | DEBOUNCED | ATTACHED | AUDIO | VBUS_ERROR | VCONN_ERROR))
+		== (DFP | DEBOUNCED | ATTACHED) &&
+		(s->dfp & 0xf) == RD_OPEN && !(s->fault & OTG_FAULT);
+}
+
+static bool can_start(const struct sample *s)
+{
+	return passive(s) && !(s->cc & VBUS) && !(s->input & PLUGIN);
+}
+
+static int set_eighth(struct clover_port *p, unsigned int value)
+{
+	int ret = regmap_write(p->map, OTG_SEC_ACCESS, 0xa5);
+
+	if (ret)
+		return ret;
+	return regmap_update_bits(p->map, OTG_ENG, HALT_EIGHTH, value);
+}
+
+static int release_power(struct clover_port *p)
+{
+	unsigned int cmd;
+	int ret;
+
+	if (!p->borrowed)
+		return 0;
+	/* Do not reconnect the input path unless boost is verifiably off. */
+	ret = regmap_clear_bits(p->map, OTG_CMD, OTG_ENABLE);
+	if (!ret)
+		ret = regmap_read(p->map, OTG_CMD, &cmd);
+	if (ret || (cmd & OTG_ENABLE))
+		return ret ?: -EIO;
+	p->boosting = false;
+	ret = regmap_update_bits(p->map, OTG_LIMIT, LIMIT_MASK, p->saved_limit);
+	if (!ret)
+		ret = set_eighth(p, p->saved_eng);
+	if (!ret)
+		ret = regmap_clear_bits(p->map, USBIN_CMD, SUSPEND_INPUT);
+	if (!ret)
+		p->borrowed = false;
+	return ret;
+}
+
+static int start_power(struct clover_port *p)
+{
+	struct sample s;
+	unsigned int cfg, cmd, input, status;
+	int ret, i;
+
+	ret = regmap_read(p->map, OTG_CFG, &cfg);
+	if (!ret)
+		ret = regmap_read(p->map, OTG_CMD, &cmd);
+	if (!ret)
+		ret = regmap_read(p->map, USBIN_CMD, &input);
+	if (!ret)
+		ret = regmap_read(p->map, OTG_LIMIT, &p->saved_limit);
+	if (!ret)
+		ret = regmap_read(p->map, OTG_ENG, &p->saved_eng);
+	if (ret)
+		return ret;
+	if ((cfg & (HW_SOURCE | CONCURRENT)) || (cmd & OTG_ENABLE) ||
+	    (input & SUSPEND_INPUT))
+		return -EBUSY;
+
+	p->borrowed = true;
+	ret = regmap_set_bits(p->map, USBIN_CMD, SUSPEND_INPUT);
+	if (!ret)
+		ret = set_eighth(p, HALT_EIGHTH);
+	if (!ret)
+		ret = regmap_clear_bits(p->map, OTG_LIMIT, LIMIT_MASK); /* 250 mA */
+	if (!ret)
+		ret = sample_port(p, &s);
+	if (ret || !can_start(&s))
+		return ret ?: -EAGAIN;
+	ret = regmap_set_bits(p->map, OTG_CMD, OTG_ENABLE);
+	if (ret)
+		return ret;
+	/* One soft-start attempt. Never increase the limit to clear a fault. */
+	for (i = 0; i < 20; i++) {
+		usleep_range(2000, 2500);
+		ret = sample_port(p, &s);
+		if (ret || !passive(&s))
+			return ret ?: -EIO;
+		ret = regmap_read(p->map, OTG_STATUS, &status);
+		if (ret)
+			return ret;
+		if (status & SOFTSTART_DONE) {
+			ret = regmap_update_bits(p->map, OTG_LIMIT, LIMIT_MASK, 1); /* 500 mA */
+			if (!ret)
+				p->boosting = true;
+			return ret;
+		}
+	}
+	return -ETIMEDOUT;
+}
+
+static void device_mode(struct clover_port *p)
+{
+	int ret = release_power(p);
+
+	if (ret) {
+		dev_err_ratelimited(p->dev, "cannot restore power path: %d\n", ret);
+		p->fault = true;
+	}
+	if (p->host && !usb_role_switch_set_role(p->sw, USB_ROLE_DEVICE)) {
+		p->host = false;
+		dev_info(p->dev, "device role requested\n");
+	}
+}
+
+static void evaluate(struct work_struct *work)
+{
+	struct clover_port *p = container_of(to_delayed_work(work), struct clover_port, work);
+	struct sample s;
+	int ret;
+
+	mutex_lock(&p->lock);
+	if (p->stopped)
+		goto out;
+	ret = sample_port(p, &s);
+	if (ret)
+		goto fail;
+	dev_info_ratelimited(p->dev, "cc=%02x dfp=%02x input=%u fault=%x boost=%u\n",
+			     s.cc, s.dfp, !!(s.input & PLUGIN), s.fault & OTG_FAULT, p->boosting);
+	if (!(s.cc & (ATTACHED | VBUS)) && !(s.input & PLUGIN))
+		p->fault = false;
+	if (!passive(&s) || p->fault || !source) {
+		device_mode(p);
+		goto out;
+	}
+	if (p->host || !can_start(&s))
+		goto out;
+	usleep_range(12000, 14000);
+	ret = sample_port(p, &s);
+	if (ret)
+		goto fail;
+	if (!can_start(&s))
+		goto out;
+	ret = start_power(p);
+	if (ret)
+		goto fail;
+	ret = usb_role_switch_set_role(p->sw, USB_ROLE_HOST);
+	if (ret)
+		goto fail;
+	p->host = true;
+	dev_info(p->dev, "host role requested, boost limit 500 mA\n");
+	goto out;
+fail:
+	p->fault = true;
+	device_mode(p);
+	dev_err_ratelimited(p->dev, "port error %d, detach before retry\n", ret);
+out:
+	mutex_unlock(&p->lock);
+}
+
+static irqreturn_t changed(int irq, void *data)
+{
+	struct clover_port *p = data;
+
+	mutex_lock(&p->lock);
+	if (!p->stopped) {
+		if (irq != p->cc_irq) {
+			p->fault = true;
+			device_mode(p);
+			dev_err_ratelimited(p->dev, "OTG fault interrupt\n");
+		}
+		mod_delayed_work(system_percpu_wq, &p->work, 0);
+	}
+	mutex_unlock(&p->lock);
+	return IRQ_HANDLED;
+}
+
+static void stop_port(struct clover_port *p)
+{
+	mutex_lock(&p->lock);
+	p->stopped = true;
+	device_mode(p);
+	mutex_unlock(&p->lock);
+	cancel_delayed_work_sync(&p->work);
+}
+
+static void cleanup(void *arg)
+{
+	struct clover_port *p = arg;
+
+	stop_port(p);
+	usb_role_switch_put(p->sw);
+}
+
+static void clover_shutdown(struct platform_device *pdev)
+{
+	stop_port(platform_get_drvdata(pdev));
+}
+
+static int clover_probe(struct platform_device *pdev)
+{
+	static const char * const events[] = { "type-c-change", "otg-fail", "otg-overcurrent" };
+	struct device *dev = &pdev->dev;
+	struct device_node *np;
+	struct clover_port *p;
+	int ret, irq, i;
+
+	if (!of_machine_is_compatible("xiaomi,clover-lte"))
+		return -ENODEV;
+	p = devm_kzalloc(dev, sizeof(*p), GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
+	p->dev = dev;
+	p->map = dev_get_regmap(dev->parent, NULL);
+	if (!p->map)
+		return -ENODEV;
+	np = of_parse_phandle(dev->of_node, "usb-controller", 0);
+	if (!np)
+		return -EINVAL;
+	p->sw = usb_role_switch_find_by_fwnode(of_fwnode_handle(np));
+	of_node_put(np);
+	if (!p->sw)
+		return -EPROBE_DEFER;
+	mutex_init(&p->lock);
+	INIT_DELAYED_WORK(&p->work, evaluate);
+	p->stopped = true;
+	platform_set_drvdata(pdev, p);
+	ret = devm_add_action_or_reset(dev, cleanup, p);
+	if (ret)
+		return ret;
+	for (i = 0; i < ARRAY_SIZE(events); i++) {
+		irq = platform_get_irq_byname(pdev, events[i]);
+		if (irq < 0)
+			return irq;
+		if (!i)
+			p->cc_irq = irq;
+		ret = devm_request_threaded_irq(dev, irq, NULL, changed, IRQF_ONESHOT,
+						events[i], p);
+		if (ret)
+			return ret;
+	}
+	mutex_lock(&p->lock);
+	p->stopped = false;
+	mod_delayed_work(system_percpu_wq, &p->work, 0);
+	mutex_unlock(&p->lock);
+	return 0;
+}
+
+static const struct of_device_id clover_match[] = {
+	{ .compatible = "xiaomi,clover-pm660-usb" },
+	{}
+};
+MODULE_DEVICE_TABLE(of, clover_match);
+
+static struct platform_driver clover_driver = {
+	.probe = clover_probe,
+	.shutdown = clover_shutdown,
+	.driver = {
+		.name = "clover-port",
+		.of_match_table = clover_match,
+	},
+};
+module_platform_driver(clover_driver);
+
+MODULE_DESCRIPTION("Xiaomi Clover LTE PM660 USB port");
+MODULE_LICENSE("GPL");

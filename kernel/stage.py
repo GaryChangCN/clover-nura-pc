@@ -138,6 +138,8 @@ def build_boot(uuid):
 # SHA-256 of the compressed initramfs from each release's boot-ipa2.img.
 # Only replace modules in the corresponding early boot tree.
 TRIAL_RAMDISKS = {
+    "e535940b60a9783e98d349a7beb666d78c7ffa057e5b4dda41ecc14e4092d1fa":
+        "7.4.0-clover-ipa2-52770341771-1",  # v0.5.0
     "45d4c9705d84a6ca547d1d3be18f11df46e9ad53810c9469220f0f74f5ea7fbd":
         "7.4.0-clover-ipa2-52451445706-1",  # v0.2.0
     "f8552b34de637bf6b97f1ce0523b43c0b8df35bbf9449113d95eb60471c603ca":
@@ -176,7 +178,7 @@ def ram_trial(archive, sha, tag, baseline):
     check(re.fullmatch("[0-9]+-[0-9]+", tag), "Invalid run and attempt")
     installed = TRIAL_RAMDISKS.get(digest(baseline))
     check(installed and (Path("/usr/lib/modules") / installed).is_dir(),
-          "Expected the matching installed v0.2.0 or v0.3.0 IPA2 ramdisk")
+          "Expected the matching installed IPA2 ramdisk")
     check(not list(Path.cwd().iterdir()), "Need an empty directory")
     rel = unpack(archive, sha.removeprefix("sha256:"), tag, ram_only=True)
     modules = Path("lib/modules") / rel

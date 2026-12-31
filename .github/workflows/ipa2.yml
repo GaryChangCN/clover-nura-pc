@@ -6,6 +6,10 @@ on:
         description: "LTE diagnostic DTBs only, including a reference tree for byte comparison"
         type: boolean
         default: false
+      usb_abi_run:
+        description: "Optional · build just the USB module for a successful test_usb run (ID-attempt)"
+        type: string
+        default: ""
       test_usb:
         description: "8-inch LTE only · USB role-switch test, default to device"
         type: boolean
@@ -24,6 +28,7 @@ on:
         default: false
 permissions:
   contents: read
+  actions: read
 jobs:
   kernel:
     runs-on: ubuntu-24.04-arm
@@ -42,7 +47,21 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y build-essential clang lld llvm bc bison flex libssl-dev libelf-dev kmod zstd device-tree-compiler
+      - name: Compile USB port module against existing kernel ABI
+        if: inputs.usb_abi_run != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          USB_ABI_RUN: ${{ inputs.usb_abi_run }}
+        run: bash kernel/usb/build.sh
+      - uses: actions/upload-artifact@v4
+        if: inputs.usb_abi_run != ''
+        with:
+          name: clover-port-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/clover-port/
+          if-no-files-found: error
+          retention-days: 3
       - name: Compile 8-inch LTE kernel, device tree and modules
+        if: inputs.usb_abi_run == ''
         env:
           CLOVER_TEST_USB: ${{ inputs.test_usb }}
           CLOVER_TREES_ONLY: ${{ inputs.trees_only }}
@@ -51,28 +70,28 @@ jobs:
           CLOVER_TEST_CAMERA_SENSORS: ${{ inputs.test_camera_sensors }}
         run: bash kernel/build.sh
       - uses: actions/upload-artifact@v4
-        if: inputs.test_usb && !inputs.trees_only
+        if: inputs.usb_abi_run == '' && inputs.test_usb && !inputs.trees_only
         with:
           name: clover-usb-abi-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/usb-abi/
           if-no-files-found: error
           retention-days: 3
       - uses: actions/upload-artifact@v4
-        if: inputs.test_camera_sensors
+        if: inputs.usb_abi_run == '' && inputs.test_camera_sensors
         with:
           name: clover-camera-trees-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/camera-trees/
           if-no-files-found: error
           retention-days: 3
       - uses: actions/upload-artifact@v4
-        if: inputs.trees_only
+        if: inputs.usb_abi_run == '' && inputs.trees_only
         with:
           name: cloverlte-diagnostic-trees-${{ github.run_id }}-${{ github.run_attempt }}
           path: dist/
           if-no-files-found: error
           retention-days: 3
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.trees_only }}
+        if: inputs.usb_abi_run == '' && !inputs.trees_only
         with:
           name: cloverlte-ipa2-${{ github.run_id }}-${{ github.run_attempt }}
           path: dist/
