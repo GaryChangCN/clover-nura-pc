@@ -42,13 +42,15 @@ cp "$abi/Module.symvers" .
 work="$RUNNER_TEMP/clover-mod"
 mkdir "$work"
 cp ../kernel/usb/{Makefile,clover-port.c,clover-sink.c} "$work/"
+# Test-only virtual USB host/device pair. Never installed in the image.
+cp drivers/usb/gadget/udc/dummy_hcd.c "$work/"
 cp drivers/usb/typec/tcpm/qcom/{qcom_pmic_typec.h,qcom_pmic_typec_pdphy.[ch]} "$work/"
 # Drop invalid receive lengths before handing anything to TCPM.
 patch -d "$work" -p1 < ../kernel/usb/pdphy-rx.patch
 make -j"$(nproc)" M="$work" modules
-cp "$work"/{clover-port,clover-pd}.ko "$abi"/{release,source.txt} "$out/"
+cp "$work"/{clover-port,clover-pd,dummy_hcd}.ko "$abi"/{release,source.txt} "$out/"
 cd "$out"
-for module in clover-port clover-pd; do
+for module in clover-port clover-pd dummy_hcd; do
   test "$(modinfo -F vermagic "./$module.ko" | cut -d' ' -f1)" = "$rel"
 done
-sha256sum clover-port.ko clover-pd.ko release source.txt > SHA256SUMS
+sha256sum clover-port.ko clover-pd.ko dummy_hcd.ko release source.txt > SHA256SUMS

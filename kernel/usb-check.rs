@@ -1,4 +1,4 @@
-//! One-shot, read-only Clover USB diagnostics. No USB identifiers or descriptor strings.
+//! Read-only Clover USB diagnostics. No USB identifiers or descriptor strings.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -25,6 +25,8 @@ struct Bus {
     hubs: usize,
     devices: usize,
     hid: usize,
+    boot_keyboard: usize,
+    boot_mouse: usize,
     storage: usize,
     net: usize,
 }
@@ -40,7 +42,18 @@ fn bus(path: &Path) -> Bus {
             }
         } else if name.contains(':') {
             match value(d.join("bInterfaceClass")).as_str() {
-                "03" => out.hid += 1,
+                "03" => {
+                    out.hid += 1;
+                    // A composite receiver may advertise both boot protocols.
+                    // Count interfaces only, without reading input events.
+                    if value(d.join("bInterfaceSubClass")) == "01" {
+                        match value(d.join("bInterfaceProtocol")).as_str() {
+                            "01" => out.boot_keyboard += 1,
+                            "02" => out.boot_mouse += 1,
+                            _ => {}
+                        }
+                    }
+                }
                 "08" => out.storage += 1,
                 _ => {}
             }
@@ -129,6 +142,7 @@ fn sample() -> String {
             "DWC3={} gadget={} USB_role={} Type-C_data={} Type-C_power={} ",
             "root_hubs={} external_hubs={} non_hub_devices={} HID_interfaces={} ",
             "storage_interfaces={} network_interfaces={} charger_online={} ",
+            "boot_keyboard_interfaces={} boot_mouse_interfaces={} ",
             "battery={} capacity_pct={} raw_current_uA={} battery_uV={} input_uA={} input_uV={}"
         ),
         mode,
@@ -143,6 +157,8 @@ fn sample() -> String {
         bus.storage,
         bus.net,
         value(charger.join("online")),
+        bus.boot_keyboard,
+        bus.boot_mouse,
         value(battery.join("status")),
         value(battery.join("capacity")),
         value(battery.join("current_now")),
@@ -225,6 +241,27 @@ fn enumerated_hubs_are_not_root_hubs() {
         ),
         (1, 1, 1, 1, 1, 1)
     );
+    fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn composite_hid_only_counts_explicit_boot_protocols() {
+    let p = std::env::temp_dir().join(format!("clover-hid-test-{}", std::process::id()));
+    fs::create_dir(&p).unwrap();
+    for (index, subclass, protocol) in [
+        (0, "01", "01"),
+        (1, "01", "02"),
+        (2, "00", "01"),
+        (3, "01", "00"),
+    ] {
+        let d = p.join(format!("1-1:1.{index}"));
+        fs::create_dir(&d).unwrap();
+        fs::write(d.join("bInterfaceClass"), "03\n").unwrap();
+        fs::write(d.join("bInterfaceSubClass"), subclass).unwrap();
+        fs::write(d.join("bInterfaceProtocol"), protocol).unwrap();
+    }
+    let b = bus(&p);
+    assert_eq!((b.hid, b.boot_keyboard, b.boot_mouse), (4, 1, 1));
     fs::remove_dir_all(p).unwrap();
 }
 

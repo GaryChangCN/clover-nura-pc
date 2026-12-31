@@ -56,7 +56,7 @@ if [[ ${CLOVER_TEST_SPEAKERS:-false} = true ]]; then
   cat ../kernel/clover-speakers.dtsi >> "arch/arm64/boot/dts/${dt%.dtb}.dts"
 fi
 if [[ ${CLOVER_TEST_USB:-false} = true ]]; then
-  for option in USB_DWC3_DUAL_ROLE USB_DWC3_QCOM USB_ROLE_SWITCH USB_XHCI_PLATFORM USB_STORAGE USB_HID; do
+  for option in USB_DWC3_DUAL_ROLE USB_DWC3_QCOM USB_ROLE_SWITCH USB_XHCI_PLATFORM USB_STORAGE USB_HID HID HID_GENERIC INPUT_EVDEV; do
     grep -qx "CONFIG_$option=y" .config
   done
   cat ../kernel/usb/clover-usb.dtsi >> "arch/arm64/boot/dts/${dt%.dtb}.dts"
