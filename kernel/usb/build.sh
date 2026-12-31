@@ -41,7 +41,7 @@ cp "$abi/Module.symvers" .
 # module. All PD messaging and state transitions stay in the kernel stack.
 work="$RUNNER_TEMP/clover-mod"
 mkdir "$work"
-cp ../kernel/usb/{Makefile,clover-port.c,clover-sink.c} "$work/"
+cp ../kernel/usb/{Makefile,clover-boost.[ch],clover-passive.c,clover-sink.c} "$work/"
 # Test-only virtual USB host/device pair. Never installed in the image.
 cp drivers/usb/gadget/udc/dummy_hcd.c "$work/"
 cp drivers/usb/typec/tcpm/qcom/{qcom_pmic_typec.h,qcom_pmic_typec_pdphy.[ch]} "$work/"

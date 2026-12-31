@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Clover PM660 powered dock trial. This is an alternative owner of the
- * port, deliberately not aliased for automatic module loading. Never
- * request Rp, power-role swap, VCONN, local boost or a high voltage PDO.
- * TCPM owns the PD state machine, including any data-role swap.
+ * Clover PM660 powered dock trial. TCPM is always a 5 V sink and owns
+ * all PD signalling, including DR_SWAP. With explicit source=1 only,
+ * the PM660 may independently detect a passive plug while TCPM is
+ * unattached. No PD source, PR_SWAP, VCONN or high voltage PDO.
  */
 #include <linux/interrupt.h>
 #include <linux/module.h>
@@ -11,6 +11,7 @@
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 #include <linux/usb/tcpm.h>
+#include "clover-boost.h"
 #include "qcom_pmic_typec.h"
 #include "qcom_pmic_typec_pdphy.h"
 
@@ -33,6 +34,7 @@
 
 struct clover_sink {
 	struct pmic_typec pm;
+	struct clover_port *otg;
 	struct regmap *map;
 	unsigned int initial_role;
 	int irq;
@@ -64,8 +66,17 @@ static int sink_set_cc(struct tcpc_dev *tcpc, enum typec_cc_status cc)
 
 	if (cc != TYPEC_CC_RD && cc != TYPEC_CC_OPEN)
 		return -EOPNOTSUPP;
+	/* Only SNK_UNATTACHED (Rd) may arm passive detection. In that state
+	 * leave the PM660 in its native dual-role detector mode. Keep any
+	 * boost off across TCPM reset and on every CC programming failure.
+	 */
+	ret = clover_boost_enable(s->otg, false);
+	if (ret)
+		return ret;
 	ret = regmap_update_bits(s->map, CC_CONTROL, CC_ROLE,
-				 cc == TYPEC_CC_RD ? CC_UFP : CC_DISABLE);
+				 cc == TYPEC_CC_OPEN ? CC_DISABLE : (s->otg ? 0 : CC_UFP));
+	if (!ret && cc == TYPEC_CC_RD)
+		ret = clover_boost_enable(s->otg, true);
 	/*
 	 * TCPM ignores CC interrupts during PORT_RESET. The PM660 may
 	 * already see Rp when SNK_UNATTACHED reasserts Rd, so there will
@@ -89,6 +100,10 @@ static int sink_get_cc(struct tcpc_dev *tcpc, enum typec_cc_status *cc1,
 	ret = regmap_read(sink(tcpc)->map, CC_STATUS, &v);
 	if (ret || (v & (CC_DFP | CC_ERROR | CC_STABLE | CC_ATTACHED)) !=
 	    (CC_STABLE | CC_ATTACHED))
+		return ret;
+	/* Never hand an upstream attachment to TCPM while sourcing. */
+	ret = clover_boost_enable(sink(tcpc)->otg, false);
+	if (ret)
 		return ret;
 	ret = regmap_read(sink(tcpc)->map, CC_SINK, &rp);
 	if (ret)
@@ -145,6 +160,7 @@ static irqreturn_t sink_changed(int irq, void *data)
 {
 	struct clover_sink *s = data;
 
+	clover_boost_resample(s->otg);
 	tcpm_cc_change(s->pm.tcpm_port);
 	tcpm_vbus_change(s->pm.tcpm_port);
 	return IRQ_HANDLED;
@@ -154,6 +170,8 @@ static void stop_sink(struct clover_sink *s)
 {
 	struct pmic_typec *pm = &s->pm;
 
+	if (s->otg)
+		clover_boost_stop(s->otg);
 	if (READ_ONCE(s->active)) {
 		WRITE_ONCE(s->active, false);
 		disable_irq(s->irq);
@@ -206,6 +224,11 @@ static int sink_probe(struct platform_device *pdev)
 	    (s->initial_role & CC_ROLE))
 		return -EBUSY;
 
+	if (clover_source_allowed()) {
+		ret = clover_boost_create(pdev, true, &s->otg);
+		if (ret)
+			return ret;
+	}
 	pm = &s->pm;
 	pm->dev = dev;
 	pm->tcpc.init = sink_init;
@@ -242,12 +265,28 @@ static int sink_probe(struct platform_device *pdev)
 	WRITE_ONCE(s->active, true);
 	enable_irq(s->irq);
 	sink_changed(s->irq, s);
-	dev_info(dev, "5 V sink trial ready, TCPM controls data role\n");
+	dev_info(dev, "5 V PD sink, passive OTG detection %s\n", s->otg ? "armed" : "disabled");
 	return 0;
 fail:
 	sink_remove(pdev);
 	return ret;
 }
+
+static int sink_suspend(struct device *dev)
+{
+	struct clover_sink *s = dev_get_drvdata(dev);
+
+	return clover_boost_suspend(s->otg);
+}
+
+static int sink_resume(struct device *dev)
+{
+	struct clover_sink *s = dev_get_drvdata(dev);
+
+	return clover_boost_resume(s->otg);
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(sink_pm, sink_suspend, sink_resume);
 
 static const struct of_device_id sink_match[] = {
 	{ .compatible = "xiaomi,clover-pm660-usb" },
@@ -261,9 +300,10 @@ static struct platform_driver clover_sink_driver = {
 	.driver = {
 		.name = "clover-pd",
 		.of_match_table = sink_match,
+		.pm = pm_sleep_ptr(&sink_pm),
 	},
 };
 module_platform_driver(clover_sink_driver);
 
-MODULE_DESCRIPTION("Clover powered dock, 5 V sink-only Type-C PD trial");
+MODULE_DESCRIPTION("Clover 5 V PD sink with optional autonomous passive USB2 OTG");
 MODULE_LICENSE("GPL");

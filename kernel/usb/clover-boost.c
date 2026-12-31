@@ -16,6 +16,8 @@
 #include <linux/usb/role.h>
 #include <linux/workqueue.h>
 
+#include "clover-boost.h"
+
 #define OTG_STATUS	0x1109
 #define SOFTSTART_DONE	BIT(3)
 #define OTG_RT		0x1110
@@ -58,7 +60,7 @@ struct clover_port {
 	struct delayed_work work;
 	struct mutex lock;
 	int cc_irq;
-	bool stopped, suspended, fault, host, borrowed, boosting;
+	bool enabled, stopped, suspended, fault, host, borrowed, boosting;
 	unsigned long settle;
 	unsigned int saved_limit, saved_eng;
 };
@@ -210,7 +212,7 @@ static void evaluate(struct work_struct *work)
 	int ret;
 
 	mutex_lock(&p->lock);
-	if (p->stopped || p->suspended)
+	if (p->stopped || p->suspended || !p->enabled)
 		goto out;
 	ret = sample_port(p, &s);
 	if (ret)
@@ -288,7 +290,7 @@ static irqreturn_t changed(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-static void stop_port(struct clover_port *p)
+void clover_boost_stop(struct clover_port *p)
 {
 	mutex_lock(&p->lock);
 	p->stopped = true;
@@ -301,16 +303,48 @@ static void cleanup(void *arg)
 {
 	struct clover_port *p = arg;
 
-	stop_port(p);
+	clover_boost_stop(p);
 	usb_role_switch_put(p->sw);
 }
 
-static void clover_shutdown(struct platform_device *pdev)
+bool clover_source_allowed(void)
 {
-	stop_port(platform_get_drvdata(pdev));
+	return source;
 }
 
-static int clover_probe(struct platform_device *pdev)
+/* For combined operation TCPM owns the CC interrupt. Its sink state
+ * must relinquish the data path before we inspect a downstream plug.
+ */
+int clover_boost_enable(struct clover_port *p, bool enable)
+{
+	int ret = 0;
+
+	if (!p)
+		return 0;
+	mutex_lock(&p->lock);
+	p->enabled = enable && !p->stopped;
+	if (p->enabled)
+		mod_delayed_work(system_percpu_wq, &p->work, 0);
+	else if (p->borrowed || p->host) {
+		device_mode(p);
+		if (p->borrowed || p->host)
+			ret = -EIO;
+	}
+	mutex_unlock(&p->lock);
+	return ret;
+}
+
+void clover_boost_resample(struct clover_port *p)
+{
+	if (!p)
+		return;
+	mutex_lock(&p->lock);
+	if (p->enabled && !p->stopped)
+		mod_delayed_work(system_percpu_wq, &p->work, 0);
+	mutex_unlock(&p->lock);
+}
+
+int clover_boost_create(struct platform_device *pdev, bool shared, struct clover_port **out)
 {
 	static const char * const events[] = { "type-c-change", "otg-fail", "otg-overcurrent" };
 	struct device *dev = &pdev->dev;
@@ -337,11 +371,11 @@ static int clover_probe(struct platform_device *pdev)
 	mutex_init(&p->lock);
 	INIT_DELAYED_WORK(&p->work, evaluate);
 	p->stopped = true;
-	platform_set_drvdata(pdev, p);
+	p->cc_irq = -1;
 	ret = devm_add_action_or_reset(dev, cleanup, p);
 	if (ret)
 		return ret;
-	for (i = 0; i < ARRAY_SIZE(events); i++) {
+	for (i = shared ? 1 : 0; i < ARRAY_SIZE(events); i++) {
 		irq = platform_get_irq_byname(pdev, events[i]);
 		if (irq < 0)
 			return irq;
@@ -354,15 +388,16 @@ static int clover_probe(struct platform_device *pdev)
 	}
 	mutex_lock(&p->lock);
 	p->stopped = false;
-	mod_delayed_work(system_percpu_wq, &p->work, 0);
+	*out = p;
 	mutex_unlock(&p->lock);
 	return 0;
 }
 
 /* Until CC wake is validated, never suspend while sourcing a peripheral. */
-static int clover_suspend(struct device *dev)
+int clover_boost_suspend(struct clover_port *p)
 {
-	struct clover_port *p = dev_get_drvdata(dev);
+	if (!p)
+		return 0;
 
 	mutex_lock(&p->lock);
 	if (p->borrowed) {
@@ -374,9 +409,10 @@ static int clover_suspend(struct device *dev)
 	return 0;
 }
 
-static int clover_resume(struct device *dev)
+int clover_boost_resume(struct clover_port *p)
 {
-	struct clover_port *p = dev_get_drvdata(dev);
+	if (!p)
+		return 0;
 
 	mutex_lock(&p->lock);
 	p->suspended = false;
@@ -384,25 +420,3 @@ static int clover_resume(struct device *dev)
 	mutex_unlock(&p->lock);
 	return 0;
 }
-
-static DEFINE_SIMPLE_DEV_PM_OPS(clover_pm, clover_suspend, clover_resume);
-
-static const struct of_device_id clover_match[] = {
-	{ .compatible = "xiaomi,clover-pm660-usb" },
-	{}
-};
-MODULE_DEVICE_TABLE(of, clover_match);
-
-static struct platform_driver clover_driver = {
-	.probe = clover_probe,
-	.shutdown = clover_shutdown,
-	.driver = {
-		.name = "clover-port",
-		.of_match_table = clover_match,
-		.pm = pm_sleep_ptr(&clover_pm),
-	},
-};
-module_platform_driver(clover_driver);
-
-MODULE_DESCRIPTION("Xiaomi Clover LTE PM660 USB port");
-MODULE_LICENSE("GPL");

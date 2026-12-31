@@ -36,6 +36,7 @@
 !/kernel/usb/
 !/kernel/usb/*.dtsi
 !/kernel/usb/*.c
+!/kernel/usb/clover-boost.h
 !/kernel/usb/keyboard-check.rs
 !/kernel/usb/*.patch
 !/kernel/usb/Makefile

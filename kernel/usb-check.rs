@@ -143,6 +143,7 @@ fn sample() -> String {
             "root_hubs={} external_hubs={} non_hub_devices={} HID_interfaces={} ",
             "storage_interfaces={} network_interfaces={} charger_online={} ",
             "boot_keyboard_interfaces={} boot_mouse_interfaces={} ",
+            "typec_mode={} partner_pd={} contract_uV={} ",
             "battery={} capacity_pct={} raw_current_uA={} battery_uV={} input_uA={} input_uV={}"
         ),
         mode,
@@ -159,6 +160,9 @@ fn sample() -> String {
         value(charger.join("online")),
         bus.boot_keyboard,
         bus.boot_mouse,
+        attr("typec", "power_operation_mode"),
+        value("/sys/class/typec/port0-partner/supports_usb_power_delivery"),
+        value("/sys/class/power_supply/tcpm-source-psy-800f000.spmi:pmic@0:typec@1300/voltage_now"),
         value(battery.join("status")),
         value(battery.join("capacity")),
         value(battery.join("current_now")),
