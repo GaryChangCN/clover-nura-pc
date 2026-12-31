@@ -4,14 +4,14 @@
 
 [项目官网](https://garychang.cn/clover-nura-pc/) · [使用指南](docs/usage.md) · [构建与安装](docs/release.md) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/GaryChangCN/clover-nura-pc/issues)
 
-![小米平板 4 LTE 实机上的开始菜单、输入浮标和任务栏](docs/images/menu-050.png)
+![小米平板 4 LTE 实机上的开始菜单、任务栏和左侧操控中心](docs/images/menu-080.png)
 
-*实机截图来自 v0.5.0 开发版，横屏，150% 缩放。*
+[v0.8.0 正式版](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.8.0) · 横屏实机截图 · [系统设置](docs/images/settings-080.png) · [快捷设置](docs/images/quick-080.png)
 
 ## 桌面体验
 
-- **触控与键鼠**　从居中的开始菜单搜索应用。点任务栏上的鼠标图标，整块屏幕就能当触摸板，三指触摸即可退出。
-- **中文输入**　屏幕键盘可在[全键盘和九宫格拼音](docs/usage.md#键盘与语音)之间切换。在可拖动的输入浮标上还可启用[云端语音识别](docs/voice.md)。
+- **触控与键鼠**　从居中的开始菜单搜索应用。点任务栏左端的鼠标图标，整块屏幕就能当触摸板，三指触摸即可退出。
+- **中文输入**　屏幕键盘可在[全键盘和九宫格拼音](docs/usage.md#键盘与语音)之间切换。启用[语音输入](docs/voice.md)后，麦克风和键盘并排显示在左侧操控中心。收起任务栏时，操控中心会变成可拖动的浮标。
 - **移动网络**　用 [2.4 GHz 热点](docs/usage.md#移动热点)分享 4G，在独立的[短信应用](docs/usage.md#短信)里收发中文短信。短信依赖运营商 IMS 服务，暂不支持接打电话。
 - **浏览与开发**　Firefox 使用 GPU 渲染，已实测[本地 720p 和 1080p H.264 硬解](docs/bring-up.md#firefox-venus-h264)。默认终端为 Foot，另有 Alacritty、Git、htop、[OpenSSH](docs/usage.md#远程登录) 和 OpenCode 命令行。
 - **个人数据迁移**　日常桌面更新沿用原主目录。重刷前可用 [clover-data](docs/release.md#保留数据升级和重刷) 离线备份文件、Firefox 配置和密钥环，校验后迁回新系统。
@@ -29,9 +29,11 @@
 2. **构建镜像。** [公开版本](https://github.com/GaryChangCN/clover-nura-pc/releases)提供源码、Clover 组件更新包、构建清单和校验文件。完整镜像包含第三方固件，需按[构建指南](docs/release.md#一个版本的构建顺序)自行生成。
 3. **先试启动。** 核对同一批次的引导镜像、根文件系统和校验值。建议先用 [microSD 临时引导](docs/release.md#可选的干净-microsd-验收)，确认显示、触控和网络可用后再考虑内置安装。
 
-安装后，可在「设置 → 关于与更新」检查 [Clover 组件更新](docs/usage.md#关于与更新)。以上功能以主分支为准，公开版本见 [Releases](https://github.com/GaryChangCN/clover-nura-pc/releases)。
+安装后，可在「设置 → 关于与更新」检查 [Clover 组件更新](docs/usage.md#关于与更新)。组件包保留现有内核和启动服务。要恢复上次的 4G 开关状态，请确认已安装 [OpenRC 启动入口](docs/release.md#移动数据启动恢复)。
 
-试用时请留意，当前内核仅支持浅休眠，实体键唤醒仍待验证。重启后可能需要手动连接已保存的 Wi-Fi。
+[USB OTG 和 Hub](kernel/usb/README.md) 仍属实验功能，需使用配套内核并手动启用。已实测 Hub 接鼠标，实体键盘和边用边充的电池净充入仍待验证。
+
+当前内核仅支持浅休眠，实体键唤醒仍待验证。重启后可能需要手动连接已保存的 Wi-Fi。
 
 ## 参与开发
 

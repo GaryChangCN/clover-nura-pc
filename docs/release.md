@@ -85,7 +85,7 @@ UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码
 1. 整理一批功能，更新 [CHANGELOG](../CHANGELOG.md)。记录上一次已验证的环境，未验证项单列。推送不会触发系统或桌面构建。项目官网由 GitHub Pages 从 main 分支的 docs 目录自动发布。
 2. 需要 LTE 时，优先复用同仓库、主分支、人工触发且成功的 [IPA2 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ipa2.yml) 产物。产物过期或修改内核时，先重新运行该工作流。记录 `RUN_ID-ATTEMPT`，例如运行号 12345 的第二次尝试写作 `12345-2`。
 3. 手动运行 [Rust UI 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ui.yml)。编译和单元测试成功后记录 `RUN_ID-ATTEMPT`。同一份产物包含 clover-ui、clover-rotate、clover-wallpaper、clover-lte、clover-bt-unblock、clover-data、clover-update 和 Clover 修正版 Alacritty。六个辅助程序独立运行，不链接 GTK。二进制不包含个人配置。测试用的 layer-shell 库仅供开发机临时验证，镜像通过 apk 安装系统库。
-4. 在 [桌面工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/build.yml) 的 main 分支选择 Run workflow。将上一步的编号填入必填项 `ui_run`。`ipa_run` 留空只生成发行版内核，填写后还会生成同一根分区可用的 IPA2 引导镜像。只需要 Actions 产物时将 `draft_version` 留空。
+4. 在 [桌面工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/build.yml) 的 main 分支选择 Run workflow。将上一步的编号填入必填项 `ui_run`。`ipa_run` 留空只生成发行版内核，填写后还会生成同一根分区可用的 IPA2 引导镜像。如需实验性 USB 支持，在 `ipa_run` 使用启用 `test_usb` 的内核，`usb_port_run` 指定使用该内核 ABI 的驱动。仅当原内核包缺少配套的 USB 设备树时，再用 `usb_tree_run` 指定同源同配置的诊断树。两项 USB 编号均使用 `RUN_ID-ATTEMPT`，构建方法见 [USB 说明](../kernel/usb/README.md)。只需要 Actions 产物时将 `draft_version` 留空。
 5. 创建双内核候选草稿时，将 `draft_version` 设为与 CHANGELOG 二级标题完全相同的标签，例如 `v0.1.0-rc.1`。工作流验证文件与源码提交后生成 **Draft + Pre-release**，不会自动公开。Actions 的普通产物保留三天，草稿附件单独保存。
 6. 新一批优化使用新候选编号，不覆盖上一版的下载文件。实机复测完成后补上实测记录、已知问题和回退方式，经维护者确认再发布。公开前逐项检查许可证、内核对应源码、补丁、构建配置与第三方组件再分发条件。
 
@@ -203,11 +203,24 @@ RC1 第一次从 TWRP 经 Fastboot 启动时，内核在第 19 秒收到基带�
 
 写入 userdata 后，在扩容前完整读回并校验 3395 MiB 根镜像。恢复个人资料、账户登录、SSH、蓝牙和网络配置，迁移清单中 5415 个文件摘要均匹配。确认禁止自动刷写 boot 的配置生效。临时引导通过验收后才写入本机专用 boot，完整读回 64 MiB 并逐字节比较。正常重启后重新检查根 UUID、内核和模块、boot、TWRP、两端 GPT 及救援卡状态。详见[实机记录](bring-up.md#v031-internal-boot)。
 
-## 开发版启动恢复
+## 移动数据启动恢复
 
 移动数据恢复需要新版 `clover-lte` 和 [OpenRC 启动入口](../kernel/mobile-start.sh)。新镜像安装在 `/etc/local.d/clover-mobile.start`，旧系统仅替换组件不会安装此文件。启用 local 服务后，首次主动连接或断开时写入 root 专用的 `/var/lib/clover/mobile`，只记录模式和两项连接偏好。保留主目录重刷不迁移该系统状态，重刷后首次连接需重新确认。回退到不记录开关的旧版前先关闭移动数据，避免再次升级时沿用过期状态。
 
 使用自动解锁的语音服务需要新版 UI 和迁移工具。回退到旧 UI 前，先在新版切回手动解锁并保存。完整快照包含自动解锁材料，按[语音说明](voice.md)保护。
+
+## v0.8.0 构建与安装
+
+[ARM64 组件 52933406031](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52933406031) 通过 54 项测试，另有 5 项需要单独环境，未运行。[桌面镜像 52934077834](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52934077834) 使用提交 `a73e6d9`，检查发行版和 IPA2 两套引导与同一份 ext4 根文件系统。版本标签另含验收记录和实机截图，构建输入相同。
+
+| 工作流输入 | 本次使用的产物 |
+| --- | --- |
+| `ui_run` | `52933406031-1`，七程序组件包为 8,226,024 字节 |
+| `ipa_run` | [52921211891-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52921211891)，启用双摄、扬声器和 USB |
+| `usb_tree_run` | [52922331949-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52922331949)，补齐 USB 设备树 |
+| `usb_port_run` | [52930407327-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52930407327)，仅安装可选的 `clover-pd.ko` |
+
+v0.7.0 可直接在线更新组件。移动数据开机恢复另需[启动服务](#移动数据启动恢复)。USB 驱动仅随配套 IPA2 镜像提供，默认不加载。[实机验收](bring-up.md#v080-emmc-upgrade)采用保留原有根分区的原地升级，复用同一批内核、设备树、驱动和组件。未将新镜像的整份 ext4 写入样机。
 
 ## v0.7.0 构建与安装
 

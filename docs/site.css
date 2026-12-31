@@ -58,15 +58,15 @@ p { color: var(--soft); line-height: 1.85; text-wrap: pretty }
 }
 .tablet img { display: block; width: 100%; height: auto; border-radius: 1% / 1.6% }
 .tablet a { display: none; cursor: zoom-in }
-#menu:checked ~ .tablet .menu, #settings:checked ~ .tablet .settings { display: block }
+#menu:checked ~ .tablet .menu, #settings:checked ~ .tablet .settings, #quick:checked ~ .tablet .quick { display: block }
 .switch, .showcase small { position: absolute; top: calc(100% + 21px) }
-.switch { left: 50%; transform: translateX(-50%); display: flex; gap: 6px; white-space: nowrap }
+.switch { left: 0; display: flex; gap: 6px; white-space: nowrap }
 .switch label { padding: 10px 16px; border-radius: 30px; cursor: pointer; color: var(--soft); font-size: 14px }
 .switch label:hover { color: var(--red) }
-#menu:checked ~ .switch [for=menu], #settings:checked ~ .switch [for=settings] {
+#menu:checked ~ .switch [for=menu], #settings:checked ~ .switch [for=settings], #quick:checked ~ .switch [for=quick] {
   background: #191d30; color: white;
 }
-#menu:focus-visible ~ .switch [for=menu], #settings:focus-visible ~ .switch [for=settings] {
+#menu:focus-visible ~ .switch [for=menu], #settings:focus-visible ~ .switch [for=settings], #quick:focus-visible ~ .switch [for=quick] {
   outline: 3px solid #375bc4; outline-offset: 2px;
 }
 .showcase small { right: 0; line-height: 40px; color: var(--soft); font-size: 12px }
@@ -91,7 +91,6 @@ footer span:first-child { font-weight: 700; color: var(--ink) }
 @media (max-width: 1020px) {
   .wrap { width: 91% }
   .button { padding-inline: 16px }
-  .switch { left: 0; transform: none }
   #features { gap: 4% }
 }
 @media (max-width: 800px) {
@@ -111,6 +110,11 @@ footer span:first-child { font-weight: 700; color: var(--ink) }
   .repo { font-size: 14px; padding-inline: 13px }
   .switch, .showcase small { top: calc(100% + 13px) }
   .switch label { padding-inline: 12px }
+}
+@media (max-width: 460px) {
+  .switch { left: 50%; transform: translateX(-50%) }
+  .showcase small { top: calc(100% + 61px); right: 0; width: 100%; text-align: center }
+  .hero { padding-bottom: 94px }
 }
 @media (max-width: 390px) {
   .button { font-size: 14px; padding-inline: 11px; gap: 6px }

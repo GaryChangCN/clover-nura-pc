@@ -10,9 +10,9 @@
   <meta property="og:description" content="为 8 英寸触屏设计的原生 Linux 桌面，基于 postmarketOS / Nura、Rust、GTK4 和 Wayland。">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://garychang.cn/clover-nura-pc/">
-  <meta property="og:image" content="https://garychang.cn/clover-nura-pc/images/menu-050.png">
+  <meta property="og:image" content="https://garychang.cn/clover-nura-pc/images/menu-080.png">
   <link rel="icon" href="clover.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="site.css?v=080.1">
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -42,30 +42,32 @@
           <a class="button" href="https://github.com/GaryChangCN/clover-nura-pc/blob/main/docs/bring-up.md">实机记录 <svg aria-hidden="true"><use href="#external"/></svg></a>
         </div>
       </div>
-      <div class="showcase" role="group" aria-label="切换 v0.5.0 实机截图">
+      <div class="showcase" role="group" aria-label="切换 v0.8.0 实机截图">
         <input type="radio" name="screen" id="menu" checked>
         <input type="radio" name="screen" id="settings">
+        <input type="radio" name="screen" id="quick">
         <div class="tablet">
-          <a class="menu" href="images/menu-050.png"><img src="images/menu-050.png" width="1280" height="800" alt="放大实机截图，查看开始菜单、输入浮标和任务栏" fetchpriority="high"></a>
-          <a class="settings" href="images/settings-050.png"><img src="images/settings-050.png" width="1280" height="800" alt="放大实机截图，查看显示与外观设置" fetchpriority="low"></a>
+          <a class="menu" href="images/menu-080.png"><img src="images/menu-080.png" width="1280" height="800" alt="放大实机截图，查看开始菜单、任务栏和左侧操控中心" fetchpriority="high"></a>
+          <a class="settings" href="images/settings-080.png"><img src="images/settings-080.png" width="1280" height="800" alt="放大实机截图，查看系统设置" fetchpriority="low"></a>
+          <a class="quick" href="images/quick-080.png"><img src="images/quick-080.png" width="1280" height="800" alt="放大实机截图，查看快捷设置和电量显示" fetchpriority="low"></a>
         </div>
         <div class="switch">
-          <label for="menu">开始菜单</label><label for="settings">系统设置</label>
+          <label for="menu">开始菜单</label><label for="settings">系统设置</label><label for="quick">快捷设置</label>
         </div>
-        <small>v0.5.0 实机截图</small>
+        <small>v0.8.0 实机截图</small>
       </div>
     </section>
     <section id="features" class="wrap" aria-label="桌面体验">
       <article>
         <svg aria-hidden="true"><use href="#pointer"/></svg>
         <h2>整块屏幕当触摸板</h2>
-        <p>点任务栏的鼠标图标，慢移指针精确点选，双指滚动或轻点右键。三指触摸即可退出。</p>
+        <p>点任务栏左端的鼠标图标，慢移指针精确点选，双指滚动或轻点右键。三指触摸即可退出。</p>
         <a href="https://github.com/GaryChangCN/clover-nura-pc/blob/main/docs/usage.md#虚拟鼠标">查看手势 <svg aria-hidden="true"><use href="#arrow"/></svg></a>
       </article>
       <article>
         <svg aria-hidden="true"><use href="#mic"/></svg>
         <h2>键盘和语音随手切换</h2>
-        <p>把输入浮标拖到顺手的位置，轻点唤起屏幕键盘。语音输入默认关闭，启用后录音会发给所选服务。</p>
+        <p>键盘和麦克风共用左侧操控中心。收起任务栏，它就变成可拖动的浮标。语音识别默认关闭。</p>
         <a href="https://github.com/GaryChangCN/clover-nura-pc/blob/main/docs/voice.md">配置输入 <svg aria-hidden="true"><use href="#arrow"/></svg></a>
       </article>
       <article>
@@ -83,7 +85,7 @@
           <p>仅适用于小米平板 4 <strong>8 英寸 LTE 版</strong>，不支持 Wi-Fi 版和 Plus 版。覆盖 userdata 会删除原有数据，请先备份，优先从 microSD 临时引导。</p>
           <p>从桌面打开 Firefox，可使用高通 Venus 硬解 H.264。本地 720p 和 1080p 已通过<a href="https://github.com/GaryChangCN/clover-nura-pc/blob/main/docs/bring-up.md#firefox-venus-h264">播放测试</a>，其他编码仍待验证。</p>
           <p>桌面自动登录 user，镜像没有通用管理员密码。全新安装前请先<a href="https://github.com/GaryChangCN/clover-nura-pc/blob/main/docs/release.md#首次登录与管理员权限">设置自己的密码</a>。</p>
-          <p>页面展示的是 v0.5.0 开发版。公开版本和可用附件请以 GitHub Releases 为准。</p>
+          <p><a href="https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.8.0">v0.8.0 正式版</a> 支持从设置更新桌面组件。USB OTG 和 Hub 仍属实验功能，需配套内核和手动加载驱动。</p>
         </div>
         <div class="resources">
           <a href="https://github.com/GaryChangCN/clover-nura-pc/blob/main/CHANGELOG.md">版本更新日志 <svg aria-hidden="true"><use href="#external"/></svg></a>
