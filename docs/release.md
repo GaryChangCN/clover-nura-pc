@@ -203,6 +203,12 @@ RC1 第一次从 TWRP 经 Fastboot 启动时，内核在第 19 秒收到基带�
 
 写入 userdata 后，在扩容前完整读回并校验 3395 MiB 根镜像。恢复个人资料、账户登录、SSH、蓝牙和网络配置，迁移清单中 5415 个文件摘要均匹配。确认禁止自动刷写 boot 的配置生效。临时引导通过验收后才写入本机专用 boot，完整读回 64 MiB 并逐字节比较。正常重启后重新检查根 UUID、内核和模块、boot、TWRP、两端 GPT 及救援卡状态。详见[实机记录](bring-up.md#v031-internal-boot)。
 
+## v0.6.1 构建与安装
+
+[正式版 v0.6.1](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.6.1) 对应提交 `3a3fb52`。[桌面镜像 52889820305](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52889820305) 校验了[组件 52889460543](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52889460543) 的源码树与锁文件，复用 IPA2 52770341771-1。两种引导和 ext4 在 Actions 通过检查。公开附件含七程序组件包、第三方许可说明、四份构建清单和 SHA256SUMS，不包含设备固件。
+
+出厂镜像的 htop 为 3.5.3-r0，OpenSSH 服务随系统启动。已部署 v0.6.0 开发版的平板能直接检查到 v0.6.1，组件更新不会改动既有 SSH 配置，也不调用 apk。独立安装 htop 前须核实[启动安全](#启动安全)。[实机记录](bring-up.md#v061-component-update)
+
 ## v0.5.0 构建与安装
 
 [源码 3d01e94](https://github.com/GaryChangCN/clover-nura-pc/commit/3d01e94909c6ada5d0aaef92da0c5a6e2044ab96) 对应 [桌面组件 52793584634](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52793584634) 和 [完整镜像 52794716251](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52794716251)。沿用 IPA2 构建 52770341771 的第 1 次运行。Actions 附件有保留期限。
