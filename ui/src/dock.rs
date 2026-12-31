@@ -6,6 +6,7 @@ fn key(s: &str) -> String {
     match id.as_str() {
         "org.mozilla.firefox" => "firefox".into(),
         "org.kde.pcmanfm-qt" => "pcmanfm-qt".into(),
+        "org.clover.messages" => "clover-sms".into(),
         "org.clover.camera" => "clover-camera".into(),
         "org.clover.settings" | "lxqt-config" | "clover-settings" => "clover-settings".into(),
         "footclient" => "foot".into(),
@@ -45,7 +46,7 @@ fn open(id: &str) {
             }])
         }
         "foot" => launch(&["/usr/bin/foot"]),
-        "clover-sms" => launch_ui(&["settings", "sms"]),
+        "clover-sms" => launch_ui(&["sms"]),
         "clover-camera" => launch_ui(&["camera"]),
         "clover-settings" => launch_ui(&["settings"]),
         _ => {
@@ -784,7 +785,9 @@ impl Dock {
         }
         if ids.len() == 1 {
             let id = ids[0].clone();
-            let add = gtk::Button::with_label(if id == "clover-settings" {
+            let add = gtk::Button::with_label(if id == "clover-sms" {
+                "打开短信"
+            } else if id == "clover-settings" {
                 "打开设置"
             } else {
                 "新建窗口"
@@ -1262,4 +1265,10 @@ fn launcher_fits_tablet_and_narrow_displays() {
             assert!(cols * cell + (cols - 1) * APP_GAP + if side { 144 } else { 64 } <= width);
         }
     }
+}
+
+#[test]
+fn messages_are_separate_from_settings() {
+    assert_eq!(key("org.clover.Messages"), "clover-sms");
+    assert_ne!(key("org.clover.Messages"), key("org.clover.Settings"));
 }

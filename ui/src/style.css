@@ -196,3 +196,10 @@ popover .app-menu .recent button {padding:0 10px;}
 
 .dock-bar button.mouse-mode:checked {background:#1763c6; color:white;}
 .dock-bar button.mouse-mode:checked:hover {background:#1153ac;}
+
+/* Messages */
+.messages .settings-page button.conversation {padding:12px 14px; min-height:52px; border-radius:10px;}
+.messages .bubble {background:white; border:1px solid alpha(#20324e,.09); border-radius:12px; padding:10px 14px 2px;}
+.messages .bubble.outgoing {background:#dcecff;}
+.messages .bubble button {min-width:40px; padding:0; color:#546173;}
+.messages .heading {font-size:22px;}

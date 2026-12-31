@@ -1,5 +1,6 @@
 //! WMS indications are transfer-only on Clover. Save before acknowledging,
-//! even when the Settings window is closed. No SMS content in notifications.
+//! even when the Messages window is closed. No SMS content in notifications.
+pub mod app;
 use super::*;
 use serde::{Deserialize, Serialize};
 use settings::{add_row, group, setting, Settings};
@@ -137,7 +138,7 @@ pub fn listen() {
                     let _ = client.receive(
                         |pdu| match incoming(pdu) {
                             Ok(new) => {
-                                if new {
+                                if new && notifications_enabled() {
                                     glib::MainContext::default().invoke(|| {
                                         launch(&["notify-send", "短信", "收到新消息，打开短信查看"])
                                     });
@@ -227,189 +228,6 @@ fn history(dir: &Path) -> io::Result<Vec<Item>> {
     }
     items.sort_by(|a, b| b.msg.date.cmp(&a.msg.date));
     Ok(items)
-}
-fn compose(s: &Rc<Settings>, to: &str) {
-    let d = settings::dialog(&s.win, "新建短信");
-    d.set_default_width(460);
-    let area = d.content_area();
-    let number = gtk::Entry::builder()
-        .placeholder_text("收件人号码")
-        .input_purpose(gtk::InputPurpose::Phone)
-        .text(to)
-        .build();
-    area.append(&number);
-    let text = gtk::TextView::builder()
-        .wrap_mode(gtk::WrapMode::WordChar)
-        .top_margin(10)
-        .left_margin(10)
-        .right_margin(10)
-        .bottom_margin(10)
-        .build();
-    let scroll = gtk::ScrolledWindow::builder()
-        .child(&text)
-        .min_content_height(110)
-        .build();
-    area.append(&scroll);
-    let counter = label("");
-    counter.add_css_class("muted");
-    area.append(&counter);
-    let submit = d.add_button("发送", gtk::ResponseType::Ok);
-    submit.add_css_class("primary");
-    let buf = text.buffer();
-    let update = {
-        let buf = buf.downgrade();
-        let n = number.downgrade();
-        move || {
-            let (Some(n), Some(buf)) = (n.upgrade(), buf.upgrade()) else {
-                return;
-            };
-            let t = buf.text(&buf.start_iter(), &buf.end_iter(), false);
-            counter.set_text(&format!(
-                "{} / 70  ·  单条短信，运营商可能收费",
-                t.encode_utf16().count()
-            ));
-            submit.set_sensitive(pdu::submit(&n.text(), &t).is_some());
-        }
-    };
-    update();
-    let update = Rc::new(update);
-    let u = update.clone();
-    number.connect_changed(move |_| u());
-    buf.connect_changed(move |_| update());
-    let s = s.clone();
-    spawn(async move {
-        loop {
-            if d.run_future().await != gtk::ResponseType::Ok {
-                break;
-            }
-            let Some(to) = pdu::number(&number.text()) else {
-                continue;
-            };
-            let message = buf
-                .text(&buf.start_iter(), &buf.end_iter(), false)
-                .to_string();
-            if pdu::submit(&to, &message).is_none() {
-                continue;
-            }
-            let confirm = gtk::Dialog::builder()
-                .modal(true)
-                .transient_for(&d)
-                .destroy_with_parent(true)
-                .title("确认发送")
-                .build();
-            let detail = label(&format!("向 {to} 发送 1 条短信？\n运营商可能收费。"));
-            pad(&detail, 18);
-            confirm.content_area().append(&detail);
-            confirm.add_button("返回", gtk::ResponseType::Cancel);
-            confirm
-                .add_button("确认发送", gtk::ResponseType::Ok)
-                .add_css_class("primary");
-            let ok = confirm.run_future().await == gtk::ResponseType::Ok;
-            confirm.close();
-            if !ok {
-                continue;
-            }
-            d.close();
-            s.lock(true);
-            s.message("正在提交短信，请勿重复操作…");
-            let res = gio::spawn_blocking(move || send(&to, &message)).await;
-            s.lock(false);
-            s.message(match res {
-                Ok(Ok(())) => "基带已接受短信，尚未确认送达",
-                Ok(Err(e)) => e,
-                _ => "发送结果未知，请勿重复发送",
-            });
-            return;
-        }
-        d.close();
-    });
-}
-fn refresh(s: &Rc<Settings>, list: &gtk::Box) {
-    let epoch = s.epoch.get();
-    let owner = Rc::downgrade(s);
-    let list = list.clone();
-    spawn(async move {
-        let rows = gio::spawn_blocking(|| history(&folder())).await;
-        let Some(s) = owner.upgrade().filter(|s| s.epoch.get() == epoch) else {
-            return;
-        };
-        clear(&list);
-        let Ok(Ok(rows)) = rows else {
-            s.message("无法读取短信记录");
-            return;
-        };
-        if rows.is_empty() {
-            list.append(&setting(
-                "mail-unread-symbolic",
-                "暂无短信",
-                "收到的短信会显示在这里。",
-            ));
-            return;
-        }
-        for item in rows.into_iter().take(100) {
-            let card = group();
-            let box1 = v(6);
-            pad(&box1, 14);
-            let top = h(8);
-            let msg = item.msg;
-            let peer = stretch(&format!(
-                "{}  {}",
-                if msg.out { "已提交" } else { "收到" },
-                msg.peer
-            ));
-            peer.add_css_class("section");
-            top.append(&peer);
-            let ts = label(&msg.date);
-            ts.add_css_class("muted");
-            top.append(&ts);
-            box1.append(&top);
-            let body = label(&msg.body);
-            body.set_wrap(true);
-            body.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-            body.set_selectable(true);
-            body.set_max_width_chars(38);
-            box1.append(&body);
-            let actions = h(8);
-            actions.set_halign(gtk::Align::End);
-            let weak = owner.clone();
-            let local = item.files;
-            let del = button("删除", move || {
-                if let Some(s) = weak.upgrade() {
-                    let paths = local.clone();
-                    spawn(async move {
-                        if settings::confirm(
-                            &s.win,
-                            "删除本地记录",
-                            "只删除本机副本，SIM 卡中的短信会保留。",
-                        )
-                        .await
-                            && paths
-                                .iter()
-                                .filter_map(|p| fs::remove_file(p).err())
-                                .count()
-                                > 0
-                        {
-                            s.message("部分记录未能删除")
-                        }
-                    })
-                }
-            });
-            actions.append(&del);
-            if pdu::number(&msg.peer).is_some() {
-                let weak = owner.clone();
-                let reply = button(if msg.out { "再写一条" } else { "回复" }, move || {
-                    if let Some(s) = weak.upgrade() {
-                        compose(&s, &msg.peer)
-                    }
-                });
-                reply.add_css_class("light");
-                actions.append(&reply);
-            }
-            box1.append(&actions);
-            card.append(&box1);
-            list.append(&card);
-        }
-    });
 }
 // Do not cache subscriber numbers or include qmicli output in diagnostics.
 fn query(option: &str) -> Option<String> {
@@ -543,7 +361,7 @@ pub fn mode_row(s: &Rc<Settings>, group: &gtk::Box, page: &'static str) {
                 },
             );
             let owner = Rc::downgrade(s);
-            row.append(&button("查看短信", move || {
+            row.append(&button("管理", move || {
                 if let Some(s) = owner.upgrade() {
                     s.open("sms")
                 }
@@ -611,16 +429,28 @@ pub fn mode_row(s: &Rc<Settings>, group: &gtk::Box, page: &'static str) {
     row.append(&toggle);
     add_row(group, &row);
 }
-pub fn page(s: &Rc<Settings>, body: &gtk::Box) {
-    let head = settings::heading("短信");
+fn notifications_enabled() -> bool {
+    read(config("sms-notifications")) != "off"
+}
+
+pub fn preferences(s: &Rc<Settings>, body: &gtk::Box) {
+    let head = settings::heading("短信与通话");
+    let open = settings::primary("打开短信");
+    open.connect_clicked(|_| launch_ui(&["sms"]));
+    head.append(&open);
+    body.append(&head);
+    let sim = group();
+    number_row(&sim);
+    mode_row(s, &sim, "sms");
+    body.append(&sim);
+
+    let head = settings::section("短信");
     let weak = Rc::downgrade(s);
-    let new = button("新建短信", move || {
+    head.append(&button("刷新", move || {
         if let Some(s) = weak.upgrade() {
-            compose(&s, "")
+            s.open("sms")
         }
-    });
-    new.add_css_class("primary");
-    head.append(&new);
+    }));
     body.append(&head);
     let top = group();
     let ready = read(runtime())
@@ -629,14 +459,9 @@ pub fn page(s: &Rc<Settings>, body: &gtk::Box) {
     let row = h(12);
     row.add_css_class("panel");
     row.append(&icons::Art::Sms.widget(24));
-    let lines = v(2);
     let state = stretch("正在检查短信服务…");
-    let detail = label("仅在本机保存，通知不显示内容。");
-    detail.add_css_class("muted");
-    detail.set_wrap(true);
-    lines.append(&state);
-    lines.append(&detail);
-    row.append(&lines);
+    row.append(&state);
+    add_row(&top, &row);
     let state = state.downgrade();
     spawn(async move {
         for i in 0..8 {
@@ -664,6 +489,38 @@ pub fn page(s: &Rc<Settings>, body: &gtk::Box) {
             glib::timeout_future(Duration::from_secs(3)).await;
         }
     });
+
+    let row = setting(
+        "preferences-system-notifications-symbolic",
+        "新短信通知",
+        "通知隐藏号码和正文。关闭后仍可收件。",
+    );
+    let notify = gtk::Switch::new();
+    notify.set_valign(gtk::Align::Center);
+    notify.set_active(notifications_enabled());
+    let owner = Rc::downgrade(s);
+    notify.connect_state_set(move |_, enabled| {
+        let file = config("sms-notifications");
+        let value = if enabled { "on" } else { "off" };
+        if ensure(file.parent().unwrap()).is_ok()
+            && glib::file_set_contents(&file, value.as_bytes()).is_ok()
+        {
+            glib::Propagation::Proceed
+        } else {
+            if let Some(s) = owner.upgrade() {
+                s.message("无法保存通知偏好");
+            }
+            glib::Propagation::Stop
+        }
+    });
+    row.append(&notify);
+    add_row(&top, &row);
+
+    let row = setting(
+        "folder-download-symbolic",
+        "导入已有短信",
+        "读取 SIM 卡和基带中的收件，保留原件。",
+    );
     let weak = Rc::downgrade(s);
     let sync = button("导入", move || {
         if let Some(s) = weak.upgrade() {
@@ -689,44 +546,30 @@ pub fn page(s: &Rc<Settings>, body: &gtk::Box) {
     });
     row.append(&sync);
     add_row(&top, &row);
-    number_row(&top);
-    mode_row(s, &top, "sms");
     body.append(&top);
-    let head = settings::section("最近 100 条");
-    let weak = Rc::downgrade(s);
-    head.append(&button("刷新", move || {
-        if let Some(s) = weak.upgrade() {
-            s.open("sms")
-        }
-    }));
-    body.append(&head);
-    let list = v(8);
-    body.append(&list);
-    if ensure(&folder()).is_ok() {
-        if let Ok(m) = gio::File::for_path(folder())
-            .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-        {
-            let weak = Rc::downgrade(s);
-            let rows = list.downgrade();
-            let pending = Rc::new(Cell::new(false));
-            m.connect_changed(move |_, _, _, _| {
-                if pending.replace(true) {
-                    return;
-                }
-                let (p, w, r) = (pending.clone(), weak.clone(), rows.clone());
-                later(200, move || {
-                    p.set(false);
-                    if let (Some(s), Some(list)) = (w.upgrade(), r.upgrade()) {
-                        refresh(&s, &list)
-                    }
-                });
-            });
-            list.connect_unrealize(move |_| {
-                m.cancel();
+
+    body.append(&settings::section("通话"));
+    let calls = group();
+    let row = setting(
+        "phone-symbolic",
+        "IMS 语音服务",
+        "当前版本暂不支持接听或拨打电话。",
+    );
+    let status = label("检查中…");
+    row.append(&status);
+    add_row(&calls, &row);
+    body.append(&calls);
+    let status = status.downgrade();
+    spawn(async move {
+        let result = gio::spawn_blocking(wms::voice_registered).await;
+        if let Some(status) = status.upgrade() {
+            status.set_text(match result {
+                Ok(Ok(true)) => "已注册",
+                Ok(Ok(false)) => "未注册",
+                _ => "状态不可用",
             });
         }
-    }
-    refresh(s, &list);
+    });
 }
 #[test]
 fn private_history() {

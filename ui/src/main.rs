@@ -55,12 +55,13 @@ fn main() {
     }
     std::env::set_var("GDK_BACKEND", "wayland");
     std::env::set_var("GSK_RENDERER", "cairo");
-    glib::set_application_name("Clover");
     let role = std::env::args().nth(1).unwrap_or_default();
+    glib::set_application_name(if role == "sms" { "短信" } else { "Clover" });
     let id = match role.as_str() {
         "settings" => "org.clover.Settings",
         "touch-check" => "org.clover.Touch",
         "camera" => "org.clover.Camera",
+        "sms" => "org.clover.Messages",
         _ => "org.clover.Dock",
     };
     let app = gtk::Application::builder()
@@ -78,6 +79,7 @@ fn main() {
     });
     let dock = RefCell::new(None);
     let settings = RefCell::new(None);
+    let messages = RefCell::new(None);
     app.connect_command_line(move |a, line| {
         let args = line.arguments();
         let arg = |n: usize| args.get(n).and_then(|x| x.to_str()).unwrap_or("");
@@ -88,6 +90,10 @@ fn main() {
                 .open(arg(2)),
             "touch-check" => touch(a),
             "camera" => camera::open(a),
+            "sms" => messages
+                .borrow_mut()
+                .get_or_insert_with(|| sms::app::Messages::new(a))
+                .present(),
             action => {
                 let mut desktop = dock.borrow_mut();
                 let d = desktop.get_or_insert_with(|| dock::Dock::new(a));

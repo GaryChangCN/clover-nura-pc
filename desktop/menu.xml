@@ -8,6 +8,7 @@
     <separator />
     <item label="屏幕键盘"><action name="Execute" command="/usr/local/bin/clover-keyboard"/></item>
     <item label="设置"><action name="Execute" command="/usr/local/bin/clover-settings"/></item>
+    <item label="短信"><action name="Execute" command="/usr/local/bin/clover-sms"/></item>
     <item label="相机"><action name="Execute" command="/usr/local/bin/clover-camera"/></item>
     <item label="蓝牙键盘和鼠标"><action name="Execute" command="/usr/local/bin/clover-settings bluetooth"/></item>
     <item label="Wi-Fi"><action name="Execute" command="/usr/local/bin/clover-settings network"/></item>

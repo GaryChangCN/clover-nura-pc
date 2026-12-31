@@ -26,6 +26,7 @@
 !/kernel/camera/README.md
 !/desktop/rc.xml
 !/desktop/menu.xml
+!/desktop/org.clover.Messages.desktop
 !/desktop/profile
 !/.github/workflows/ipa2.yml
 !/kernel/
@@ -68,6 +69,8 @@
 !/ui/Cargo.lock
 !/ui/src/
 !/ui/src/*.rs
+!/ui/src/sms/
+!/ui/src/sms/*.rs
 !/ui/src/*.css
 
 !/desktop/AGENTS.md

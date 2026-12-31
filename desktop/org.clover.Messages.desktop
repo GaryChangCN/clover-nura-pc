@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=短信
+Name[en]=Messages
+Comment=收发运营商短信
+Exec=/usr/local/bin/clover-sms
+TryExec=/usr/local/bin/clover-sms
+Icon=mail-unread
+Terminal=false
+Categories=Network;InstantMessaging;
+Keywords=短信;消息;SMS;Messages;
+StartupWMClass=org.clover.Messages

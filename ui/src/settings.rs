@@ -62,9 +62,9 @@ const CATEGORIES: &[(&str, &str, Art, &str)] = &[
     ),
     (
         "sms",
-        "短信",
+        "短信与通话",
         Art::Sms,
-        "短消息 收件箱 消息 发送 本机号码 手机号 sms messages",
+        "短消息 通知 电话 语音通话 拨号 本机号码 手机号 sms messages ims volte calls",
     ),
     (
         "system",
@@ -95,6 +95,8 @@ fn settings_search_matches_topics_and_aliases() {
             .collect::<Vec<_>>()
     };
     assert_eq!(hits("  WiFi "), ["network"]);
+    assert_eq!(hits("通话"), ["sms"]);
+    assert_eq!(hits("VoLTE"), ["sms"]);
     assert_eq!(hits("麦克风"), ["audio", "voice"]);
     assert_eq!(hits("缩放"), ["home"]);
     assert_eq!(hits(""), CATEGORIES.iter().map(|c| c.0).collect::<Vec<_>>());
@@ -525,7 +527,7 @@ impl Settings {
             "bluetooth" => bluetooth::page(self, &self.page),
             "network" => network::page(self, &self.page),
             "hotspot" => hotspot::page(self, &self.page),
-            "sms" => sms::page(self, &self.page),
+            "sms" => sms::preferences(self, &self.page),
             "mobile" => mobile(self, &self.page),
             "about" => about::page(self, &self.page),
             "system" => {

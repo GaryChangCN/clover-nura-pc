@@ -12,6 +12,19 @@ pub fn transport() -> Result<bool> {
         _ => Err(std::io::ErrorKind::NotConnected.into()),
     }
 }
+// Read the primary subscription's IMS voice service. Registration alone
+// does not imply that the tablet can route audio for a phone call.
+pub fn voice_registered() -> Result<bool> {
+    let mut imsa = Client::connect(0x21)?;
+    imsa.request(0x33, &[(0x10, &0u32.to_le_bytes())])?;
+    let registration = imsa.request(0x20, &[])?;
+    if tlv(&registration, 0x12)? != 2u32.to_le_bytes() {
+        return Ok(false);
+    }
+    let services = imsa.request(0x21, &[])?;
+    Ok(tlv(&services, 0x11)? == 2u32.to_le_bytes())
+}
+
 // WMS Event Report carries a TPDU and an optional, separate SMSC (0x15).
 // Unlike Raw Read, the first byte in the transfer is the TPDU flags.
 // Reassemble the length-prefixed SMSC expected by the 3GPP PDU decoder.
