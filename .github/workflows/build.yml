@@ -54,6 +54,22 @@ jobs:
           sudo losetup -f
       - name: Assemble and check cloverlte images
         run: bash scripts/image.sh
+      # Allow an in-place kernel upgrade without fetching either root filesystem.
+      - name: Collect IPA2 boot and startup guard for local maintenance
+        if: inputs.ipa_run != ''
+        run: |
+          mkdir maintenance
+          cp dist/boot-ipa2.img "$RUNNER_TEMP/stability/clover-stability" maintenance/
+          cd maintenance
+          sha256sum boot-ipa2.img clover-stability > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: inputs.ipa_run != ''
+        with:
+          name: cloverlte-maintenance-${{ github.run_number }}-${{ github.run_attempt }}
+          path: maintenance/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         with:
           name: cloverlte-desktop-${{ github.run_number }}-${{ github.run_attempt }}

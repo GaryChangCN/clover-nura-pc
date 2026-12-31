@@ -36,6 +36,7 @@ pub struct Task {
 }
 pub enum Request {
     Power,
+    #[cfg(feature = "experimental-voice")]
     Wake,
     Resumed,
     Blank,
@@ -262,6 +263,7 @@ fn run(
         for msg in rx.try_iter() {
             match msg {
                 Request::Power => s.screen.toggle(),
+                #[cfg(feature = "experimental-voice")]
                 Request::Wake => s.screen.wake(),
                 Request::Resumed => s.screen.system_resumed(),
                 Request::Blank => s.screen.blank(),

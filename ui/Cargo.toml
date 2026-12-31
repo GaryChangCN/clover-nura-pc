@@ -4,6 +4,9 @@ version = "0.8.2"
 edition = "2021"
 publish = false
 
+[features]
+experimental-voice = []
+
 [dependencies]
 glib = "0.21"
 gio = "0.21"

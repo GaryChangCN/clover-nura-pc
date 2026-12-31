@@ -13,6 +13,7 @@ mod about;
 mod audio;
 mod background;
 mod bluetooth;
+#[cfg(feature = "experimental-voice")]
 mod call_audio;
 mod camera;
 mod desktop;
@@ -23,6 +24,7 @@ mod keyboard;
 mod mouse;
 mod network;
 mod pdu;
+#[cfg(feature = "experimental-voice")]
 mod phone;
 mod power;
 mod qrtr;
@@ -31,6 +33,7 @@ mod shelf;
 mod sms;
 mod speech;
 mod t9;
+#[cfg(feature = "experimental-voice")]
 mod telephony;
 mod tray;
 mod voice;
@@ -73,6 +76,7 @@ fn main() {
         "touch-check" => "org.clover.Touch",
         "camera" => "org.clover.Camera",
         "sms" => "org.clover.Messages",
+        #[cfg(feature = "experimental-voice")]
         "phone" => "org.clover.Phone",
         _ => "org.clover.Dock",
     };
@@ -102,6 +106,7 @@ fn main() {
                 .open(arg(2)),
             "touch-check" => touch(a),
             "camera" => camera::open(a),
+            #[cfg(feature = "experimental-voice")]
             "phone" => phone::open(a),
             "sms" => messages
                 .borrow_mut()

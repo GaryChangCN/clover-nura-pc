@@ -147,6 +147,7 @@ impl Screen {
             self.on = Some(on);
         }
     }
+    #[cfg(feature = "experimental-voice")]
     pub(super) fn wake(&mut self) {
         self.auto_off = false;
         self.set(true);

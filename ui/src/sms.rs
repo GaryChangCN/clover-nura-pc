@@ -553,10 +553,14 @@ pub fn preferences(s: &Rc<Settings>, body: &gtk::Box) {
     let row = setting(
         "phone-symbolic",
         "IMS 语音服务",
+        #[cfg(feature = "experimental-voice")]
         call_audio::unavailable_reason().unwrap_or("VoLTE 试验功能，使用内置扬声器和麦克风。"),
+        #[cfg(not(feature = "experimental-voice"))]
+        "当前版本暂不支持接听或拨打电话。",
     );
     let status = label("检查中…");
     row.append(&status);
+    #[cfg(feature = "experimental-voice")]
     row.append(&button("打开电话", || launch_ui(&["phone"])));
     add_row(&calls, &row);
     body.append(&calls);
