@@ -553,11 +553,7 @@ pub fn preferences(s: &Rc<Settings>, body: &gtk::Box) {
     let row = setting(
         "phone-symbolic",
         "IMS 语音服务",
-        if call_audio::available() {
-            "VoLTE 试验功能，使用内置扬声器和麦克风。"
-        } else {
-            "当前内核没有通话音频，无法拨打或接听。"
-        },
+        call_audio::unavailable_reason().unwrap_or("VoLTE 试验功能，使用内置扬声器和麦克风。"),
     );
     let status = label("检查中…");
     row.append(&status);

@@ -108,7 +108,7 @@ fn worker(rx: mpsc::Receiver<Action>, tx: async_channel::Sender<Status>) {
                 if !active || call.as_ref().is_some_and(|x| x.incoming()) {
                     bridge = None;
                 }
-                let ready = call_audio::available();
+                let blocked = call_audio::unavailable_reason();
                 let state = match call.as_ref() {
                     Some(x) if x.incoming() => "来电",
                     Some(x) if x.state == 3 && bridge.is_none() => "通话中 · 音频未连接",
@@ -120,14 +120,14 @@ fn worker(rx: mpsc::Receiver<Action>, tx: async_channel::Sender<Status>) {
                         8 => "正在挂断…",
                         _ => "正在连接…",
                     },
-                    None if !ready => "此内核未启用通话音频",
+                    None if blocked.is_some() => blocked.unwrap(),
                     None if was_active => "通话已结束",
                     None => "VoLTE · 使用内置扬声器和麦克风",
                 };
                 Status {
                     call,
                     message: warn.unwrap_or_else(|| state.into()),
-                    ready,
+                    ready: blocked.is_none(),
                     automatic,
                 }
             }

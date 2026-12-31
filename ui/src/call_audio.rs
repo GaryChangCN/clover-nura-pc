@@ -1,5 +1,5 @@
 //! Keep both Q6Voice DPCM endpoints active for the lifetime of a call.
-//! Audio travels between the DSP and the modem. No PCM samples enter this process.
+//! Audio travels between the DSP and the modem. No captured samples enter this process.
 use std::{
     ffi::{c_char, c_void, CString},
     io::{Error, Result},
@@ -19,6 +19,7 @@ extern "C" {
         latency: u32,
     ) -> i32;
     fn snd_pcm_start(pcm: Handle) -> i32;
+    fn snd_pcm_forward(pcm: Handle, frames: usize) -> isize;
     fn snd_pcm_close(pcm: Handle) -> i32;
 }
 fn device(text: &str) -> Option<String> {
@@ -39,7 +40,21 @@ fn pcm() -> Option<String> {
     device(&std::fs::read_to_string("/proc/asound/pcm").ok()?)
 }
 pub fn available() -> bool {
-    pcm().is_some()
+    unavailable_reason().is_none()
+}
+// Having a duplex PCM says nothing about modem firmware stability. A
+// development opt-in must be renewed locally after every boot.
+pub fn unavailable_reason() -> Option<&'static str> {
+    use std::os::unix::fs::MetadataExt;
+    if pcm().is_none() {
+        return Some("当前内核没有通话音频，无法拨打或接听。");
+    }
+    if !std::fs::symlink_metadata("/run/clover-voice-trial")
+        .is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0)
+    {
+        return Some("通话测试曾导致基带重启，拨打和接听已停用。");
+    }
+    None
 }
 fn mixer(key: &str, value: Option<&str>) -> Result<String> {
     let mut cmd = Command::new("/usr/sbin/amixer");
@@ -77,6 +92,9 @@ pub struct Bridge {
 }
 impl Bridge {
     pub fn open() -> Result<Self> {
+        if let Some(reason) = unavailable_reason() {
+            return Err(Error::other(reason));
+        }
         let name = CString::new(pcm().ok_or_else(|| Error::other("内核未提供通话音频"))?).unwrap();
         let mut bridge = Self::default();
         for (k, v) in [
@@ -100,7 +118,18 @@ impl Bridge {
                 check("open", snd_pcm_open(&mut p, name.as_ptr(), stream, 1))?;
                 bridge.streams.push(p);
                 check("params", snd_pcm_set_params(p, 2, 3, 1, 8000, 0, 512000))?;
-                check("start", snd_pcm_start(p))?;
+                // The dummy FE carries no speech. ALSA rejects START on an
+                // empty playback ring with EPIPE, so advance the virtual pointer.
+                if stream == 0 {
+                    let n = snd_pcm_forward(p, 1024);
+                    if n <= 0 {
+                        return Err(Error::other(format!("PCM prime {n}")));
+                    }
+                }
+                check(
+                    if stream == 0 { "playback" } else { "capture" },
+                    snd_pcm_start(p),
+                )?;
             }
         }
         Ok(bridge)

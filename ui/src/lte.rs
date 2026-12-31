@@ -175,6 +175,7 @@ fn configure(
     options: &[String],
     events: &glib::MainLoop,
     stopping: &Cell<bool>,
+    lost: &Rc<Cell<bool>>,
 ) -> Result<()> {
     if stopping.get() {
         return Ok(());
@@ -243,7 +244,11 @@ fn configure(
         // Never let an unavailable IMS service interrupt internet access.
         let _ims = ImsSession::start(None).map_err(|_| eprintln!("IMS unavailable"));
         if !stopping.get() {
-            events.run()
+            let watch = modem_watch(events, lost.clone());
+            events.run();
+            if let Some(id) = watch {
+                id.remove()
+            }
         }
     }
     let cleanup = nm(&["connection", "delete", "id", PROFILE]);
@@ -309,8 +314,70 @@ impl ImsSession {
         Ok(session)
     }
 }
+// A modem subsystem restart unregisters rmnet_ipa0 and destroys its mux
+// links, but the old GLib session can otherwise keep its lock forever.
+// Listen for link events, not packets. Never trust the message as a command:
+// verify the kernel's own interface index, including rapid remove/re-add.
+fn modem_watch(events: &glib::MainLoop, lost: Rc<Cell<bool>>) -> Option<glib::SourceId> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let index = || unsafe { libc::if_nametoindex(c"rmnet_ipa0".as_ptr()) };
+    let before = index();
+    if before == 0 {
+        return None;
+    }
+    let fd = unsafe {
+        libc::socket(
+            libc::AF_NETLINK,
+            libc::SOCK_DGRAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+            libc::NETLINK_ROUTE,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+    let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
+    addr.nl_family = libc::AF_NETLINK as _;
+    addr.nl_groups = libc::RTMGRP_LINK as _;
+    if unsafe {
+        libc::bind(
+            fd,
+            (&addr as *const libc::sockaddr_nl).cast(),
+            std::mem::size_of_val(&addr) as _,
+        )
+    } != 0
+    {
+        return None;
+    }
+    let main = events.clone();
+    Some(glib::source::unix_fd_add_local(
+        fd,
+        glib::IOCondition::IN,
+        move |fd, _| {
+            let _keep = &socket;
+            let mut buf = [0u8; 1024];
+            unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+            if before != index() {
+                lost.set(true);
+                main.quit();
+            }
+            glib::ControlFlow::Continue
+        },
+    ))
+}
+fn retry_allowed(lost: bool, stopping: bool, owner: bool, policy_matches: bool) -> bool {
+    lost && !stopping && owner && policy_matches
+}
+#[test]
+fn restart_only_after_parent_loss() {
+    assert!(retry_allowed(true, false, true, true));
+    assert!(!retry_allowed(false, false, true, true));
+    assert!(!retry_allowed(true, true, true, true));
+    assert!(!retry_allowed(true, false, false, true));
+    assert!(!retry_allowed(true, false, true, false));
+}
 fn session(options: &[String]) -> Result<()> {
-    let lock = lock("/run/clover-session.lock")?;
+    let session_lock = lock("/run/clover-session.lock")?;
     if ims_active()
         || Path::new("/sys/class/net/clover4g").exists()
         || nm(&["-t", "-f", "NAME", "con"])?
@@ -322,6 +389,7 @@ fn session(options: &[String]) -> Result<()> {
     let apn = prepare()?;
     let events = glib::MainLoop::new(None, false);
     let stopping = Rc::new(Cell::new(false));
+    let lost = Rc::new(Cell::new(false));
     for sig in [libc::SIGINT, libc::SIGTERM] {
         let stop = stopping.clone();
         let main = events.clone();
@@ -336,7 +404,11 @@ fn session(options: &[String]) -> Result<()> {
         if options.iter().any(|v| v == "--sms-only") {
             let _ims = ImsSession::start(Some(events.clone()))?;
             if !stopping.get() {
-                events.run()
+                let watch = modem_watch(&events, lost.clone());
+                events.run();
+                if let Some(id) = watch {
+                    id.remove()
+                }
             }
             return Ok(());
         }
@@ -353,13 +425,33 @@ fn session(options: &[String]) -> Result<()> {
             "1",
         ])?;
         let connected = ip(&["link", "set", LINK, "mtu", "1420", "up"]).and_then(|_| {
-            qmi::with_link(&apn, |lease| configure(lease, options, &events, &stopping))
+            qmi::with_link(&apn, |lease| {
+                configure(lease, options, &events, &stopping, &lost)
+            })
         });
         let _ = ip(&["link", "del", LINK]);
         connected
     })();
     let _ = ip(&["link", "set", "rmnet_ipa0", "down"]);
-    drop(lock);
+    drop(session_lock);
+    if lost.get() {
+        {
+            let _guard = lock("/run/clover-lte.lock")?;
+            if !retry_allowed(
+                lost.get(),
+                stopping.get(),
+                session_pid() == Some(std::process::id() as i32),
+                requested().is_some_and(|v| policy(&v).ok() == policy(options).ok()),
+            ) {
+                return result;
+            }
+            // One recovery per boot. Reuse the same non-roaming, saved-intent
+            // checks as login, with no persistent watchdog or restart loop.
+            fs::File::create_new("/run/clover-modem-recovery")?;
+            fs::remove_file(PID)?;
+        }
+        return restore();
+    }
     result
 }
 fn lock(file: &str) -> Result<fs::File> {
