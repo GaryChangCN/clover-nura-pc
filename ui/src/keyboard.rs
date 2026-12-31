@@ -61,8 +61,8 @@ fn layout(symbols: bool, nine: bool) -> Vec<Vec<(String, i32)>> {
         ]
     } else if nine {
         [
-            "分词 ABC DEF 收起",
-            "GHI JKL MNO 退格",
+            "分词 ABC DEF 退格",
+            "GHI JKL MNO",
             "PQRS TUV WXYZ 回车",
             "中英 符号 , 空格 .",
             "",
@@ -89,7 +89,7 @@ fn layout(symbols: bool, nine: bool) -> Vec<Vec<(String, i32)>> {
                             } else {
                                 1
                             }
-                        } else if matches!(k, "收起" | "退格" | "回车") {
+                        } else if matches!(k, "退格" | "回车") {
                             2
                         } else {
                             7
@@ -261,6 +261,7 @@ pub struct Keyboard {
     grid: gtk::Grid,
     weak: std::rc::Weak<Self>,
     bar: gtk::Box,
+    suggestions: gtk::Box,
     footer: gtk::Grid,
     monitor: Option<gtk::gdk::Monitor>,
     page_size: Cell<usize>,
@@ -301,6 +302,17 @@ impl Keyboard {
         let bar = h(2);
         bar.add_css_class("suggestions");
         bar.set_height_request(44);
+        // Only the left part is rebuilt on input. Keep the hide target stationary.
+        let suggestions = h(2);
+        suggestions.set_hexpand(true);
+        bar.append(&suggestions);
+        bar.append(&divider());
+        let hide = gtk::Button::new();
+        hide.set_focusable(false);
+        hide.add_css_class("bar-action");
+        nine_key(&hide, "收起");
+        hide.update_property(&[gtk::accessible::Property::Label("收起键盘")]);
+        bar.append(&hide);
         let footer = gtk::Grid::builder()
             .column_homogeneous(true)
             .column_spacing(5)
@@ -322,6 +334,7 @@ impl Keyboard {
         let s = Rc::new_cyclic(|weak| Self {
             weak: weak.clone(),
             bar,
+            suggestions,
             footer,
             monitor: monitor.clone(),
             page_size: Cell::new(5),
@@ -340,6 +353,12 @@ impl Keyboard {
             generation: Cell::new(0),
             hidden_epoch: Cell::new(0),
             keys: Default::default(),
+        });
+        let weak = Rc::downgrade(&s);
+        hide.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.toggle();
+            }
         });
         if let Some(mon) = monitor {
             let weak = Rc::downgrade(&s);
@@ -429,7 +448,7 @@ impl Keyboard {
         })
     }
     fn candidates(&self) {
-        clear(&self.bar);
+        clear(&self.suggestions);
         // Rime is temporarily deactivated for Unicode insertion. Follow the
         // mounted layout while the input method status catches up.
         if !self.bar.is_visible() || !self.win.is_visible() {
@@ -443,7 +462,7 @@ impl Keyboard {
             } else {
                 "正在读取雾凇词库…"
             };
-            self.bar.append(&label(hint));
+            self.suggestions.append(&label(hint));
             return;
         }
         if digits.is_empty() {
@@ -461,7 +480,7 @@ impl Keyboard {
                 key.add_css_class("punct");
                 strip.append(&key);
             }
-            self.bar.append(&strip);
+            self.suggestions.append(&strip);
             return;
         }
         let Some(dict) = input.dictionary.as_ref() else {
@@ -486,7 +505,7 @@ impl Keyboard {
         preedit.set_margin_start(8);
         preedit.set_tooltip_text(Some(digits));
         preedit.add_css_class("spelling");
-        self.bar.append(&preedit);
+        self.suggestions.append(&preedit);
         let weak = self.weak.clone();
         let clear = button("×", move || {
             if let Some(s) = weak.upgrade() {
@@ -496,10 +515,10 @@ impl Keyboard {
         clear.set_tooltip_text(Some("清空拼音"));
         clear.set_focusable(false);
         clear.add_css_class("bar-action");
-        self.bar.append(&clear);
-        self.bar.append(&divider());
+        self.suggestions.append(&clear);
+        self.suggestions.append(&divider());
         if words.is_empty() {
-            self.bar.append(&label("继续输入或退格"));
+            self.suggestions.append(&label("继续输入或退格"));
             return;
         }
         let choices = h(0);
@@ -526,8 +545,8 @@ impl Keyboard {
         for _ in words.len().saturating_sub(start)..page {
             choices.append(&label(""));
         }
-        self.bar.append(&choices);
-        self.bar.append(&divider());
+        self.suggestions.append(&choices);
+        self.suggestions.append(&divider());
         for (prev, on) in [(true, start > 0), (false, start + page < words.len())] {
             let weak = self.weak.clone();
             let b = button("", move || {
@@ -554,7 +573,7 @@ impl Keyboard {
             b.set_focusable(false);
             b.add_css_class("bar-action");
             b.set_sensitive(on);
-            self.bar.append(&b);
+            self.suggestions.append(&b);
         }
     }
     fn commit(self: &Rc<Self>, index: usize) {
@@ -755,6 +774,14 @@ impl Keyboard {
                 }
                 if nine && y == 3 {
                     self.footer.attach(&b, x, 0, span, 1)
+                } else if nine {
+                    // Six tracks fit three letter rows alongside two editing keys.
+                    let (row, rows) = match k.as_str() {
+                        "退格" => (0, 3),
+                        "回车" => (3, 3),
+                        _ => (2 * y as i32, 2),
+                    };
+                    self.grid.attach(&b, x, row, span, rows);
                 } else {
                     self.grid.attach(&b, x, y as i32, span, 1);
                 }
@@ -892,15 +919,18 @@ fn key_matrix() {
     }
     let nine = layout(false, true);
     for row in &nine[..3] {
-        assert_eq!(row.iter().map(|k| k.1).collect::<Vec<_>>(), [7, 7, 7, 2]);
+        assert!(row[..3].iter().all(|k| k.1 == 7));
     }
+    assert_eq!(nine[0][3], ("退格".into(), 2));
+    assert_eq!(nine[1].len(), 3);
+    assert_eq!(nine[2][3], ("回车".into(), 2));
+    assert!(nine.iter().flatten().all(|(k, _)| k != "收起"));
     assert_eq!(nine[3].iter().map(|k| k.1).sum::<i32>(), 10);
     assert_eq!(page_size(800), 5);
     assert_eq!(panel_size(800, 1280, true), (800, 409));
     assert_eq!(panel_size(1280, 800, true), (768, 336));
     assert_eq!(panel_size(1280, 800, false), (1280, 312));
     assert_eq!(page_size(768), 5);
-    assert_eq!(nine[0].last().unwrap().0, "收起");
     assert_eq!(nine[3][0].0, "中英");
     assert!(height(800, 1280) > height(1280, 800));
     assert_eq!(code("a"), Some(30));
