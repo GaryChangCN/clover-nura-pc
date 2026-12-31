@@ -26,7 +26,7 @@ jobs:
             -e CARGO_HOME=/work/.cargo-cache -e CARGO_BUILD_JOBS=2 \
             -e OWNER="$(id -u):$(id -g)" alpine:edge sh -ec '
               trap "chown -R $OWNER /work/.cargo-cache target ../dist" EXIT
-              apk add --no-cache cargo rust gcc musl-dev pkgconf gtk4.0-dev gtk4-layer-shell-dev networkmanager-dev binutils libqmi-dev libqrtr-glib-dev curl-dev
+              apk add --no-cache cargo rust gcc musl-dev pkgconf gtk4.0-dev gtk4-layer-shell-dev alsa-lib-dev networkmanager-dev binutils libqmi-dev libqrtr-glib-dev curl-dev
               cargo build --locked --release --bins
               cp Cargo.lock ../dist/
               for app in clover-ui clover-rotate clover-wallpaper clover-lte clover-bt-unblock clover-data clover-update; do

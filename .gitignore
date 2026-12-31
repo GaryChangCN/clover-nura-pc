@@ -27,6 +27,7 @@
 !/desktop/rc.xml
 !/desktop/menu.xml
 !/desktop/org.clover.Messages.desktop
+!/desktop/org.clover.Phone.desktop
 !/desktop/profile
 !/.github/workflows/ipa2.yml
 !/kernel/

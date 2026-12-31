@@ -13,6 +13,7 @@ mod about;
 mod audio;
 mod background;
 mod bluetooth;
+mod call_audio;
 mod camera;
 mod desktop;
 mod dock;
@@ -22,6 +23,7 @@ mod keyboard;
 mod mouse;
 mod network;
 mod pdu;
+mod phone;
 mod power;
 mod qrtr;
 mod settings;
@@ -29,6 +31,7 @@ mod shelf;
 mod sms;
 mod speech;
 mod t9;
+mod telephony;
 mod tray;
 mod voice;
 mod wayland;
@@ -70,6 +73,7 @@ fn main() {
         "touch-check" => "org.clover.Touch",
         "camera" => "org.clover.Camera",
         "sms" => "org.clover.Messages",
+        "phone" => "org.clover.Phone",
         _ => "org.clover.Dock",
     };
     let app = gtk::Application::builder()
@@ -98,6 +102,7 @@ fn main() {
                 .open(arg(2)),
             "touch-check" => touch(a),
             "camera" => camera::open(a),
+            "phone" => phone::open(a),
             "sms" => messages
                 .borrow_mut()
                 .get_or_insert_with(|| sms::app::Messages::new(a))

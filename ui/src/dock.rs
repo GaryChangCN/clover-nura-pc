@@ -7,6 +7,7 @@ fn key(s: &str) -> String {
         "org.mozilla.firefox" => "firefox".into(),
         "org.kde.pcmanfm-qt" => "pcmanfm-qt".into(),
         "org.clover.messages" => "clover-sms".into(),
+        "org.clover.phone" => "clover-phone".into(),
         "org.clover.camera" => "clover-camera".into(),
         "org.clover.settings" | "lxqt-config" | "clover-settings" => "clover-settings".into(),
         "footclient" => "foot".into(),
@@ -21,6 +22,7 @@ fn app_info(id: &str) -> (&str, &str) {
         "alacritty" => ("Alacritty", "utilities-terminal-symbolic"),
         "pcmanfm-qt" => ("文件", "folder"),
         "clover-sms" => ("短信", "mail-unread-symbolic"),
+        "clover-phone" => ("电话", "call-start-symbolic"),
         "clover-camera" => ("相机", "camera-photo"),
         "clover-settings" => ("设置", "preferences-system-symbolic"),
         "nm-connection-editor" => ("网络连接", "network-wireless"),
@@ -47,6 +49,7 @@ fn open(id: &str) {
         }
         "foot" => launch(&["/usr/bin/foot"]),
         "clover-sms" => launch_ui(&["sms"]),
+        "clover-phone" => launch_ui(&["phone"]),
         "clover-camera" => launch_ui(&["camera"]),
         "clover-settings" => launch_ui(&["settings"]),
         _ => {
@@ -385,9 +388,11 @@ impl Dock {
     }
     pub fn new(app: &gtk::Application) -> Rc<Self> {
         hotspot::watch();
+        network::restore();
         sms::listen();
         voice::startup();
         let (ctl, events) = wayland::start();
+        phone::listen(ctl.clone());
         let win = layer(app, "clover-dock");
         let shelf = h(4);
         shelf.add_css_class("shelf");
@@ -553,6 +558,8 @@ impl Dock {
         for (name, command, arg) in [
             ("power", "power", ""),
             ("blank", "blank", ""),
+            ("prepare-sleep", "prepare-sleep", ""),
+            ("cancel-sleep", "cancel-sleep", ""),
             ("keyboard", "keyboard", ""),
             ("volume-up", "volume", "up"),
             ("volume-down", "volume", "down"),
@@ -690,6 +697,8 @@ impl Dock {
             "volume" => self.volume.press(arg),
             "power" => self.ctl.send(Request::Power),
             "blank" => self.ctl.send(Request::Blank),
+            "prepare-sleep" => self.ctl.send(Request::Sleep),
+            "cancel-sleep" => self.ctl.send(Request::Resumed),
             "idle-timeout" => self.ctl.send(Request::IdleTimeout),
             "keyboard" => self.keys.toggle(),
             "keyboard-reload" => self.keys.reload(),
@@ -893,6 +902,8 @@ impl Dock {
             let id = ids[0].clone();
             let add = gtk::Button::with_label(if id == "clover-sms" {
                 "打开短信"
+            } else if id == "clover-phone" {
+                "打开电话"
             } else if id == "clover-settings" {
                 "打开设置"
             } else {
@@ -1182,6 +1193,7 @@ fn apps(b: &gtk::Button, width: i32, height: i32, side: bool, recent: &[String])
     ids.push("clover-settings".to_string());
     ids.push("clover-camera".to_string());
     ids.push("clover-sms".to_string());
+    ids.push("clover-phone".to_string());
     let pinned = ids.len();
     let mut all = gio::AppInfo::all();
     all.sort_by_key(|a| a.display_name());

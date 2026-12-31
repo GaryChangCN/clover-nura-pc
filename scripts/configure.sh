@@ -109,7 +109,7 @@ done
 chroot "$root" /usr/local/sbin/clover-update --verify > "$root$clover/slot-a/version"
 chmod 644 "$root$clover/slot-a/version"
 ln -sfn clover-wallpaper "$root/usr/local/bin/clover-bing"
-for role in dock settings keyboard touch-check camera sms; do
+for role in dock settings keyboard touch-check camera sms phone; do
   install -Dm755 scripts/ui.sh "$root/usr/local/bin/clover-$role"
 done
 chroot "$root" /usr/local/lib/clover/clover-ui --verify
@@ -207,6 +207,8 @@ install -Dm755 kernel/ipa-boot.sh "$root/etc/init.d/clover-ipa-boot"
 ln -sfn /etc/init.d/clover-ipa-boot "$root/etc/runlevels/boot/clover-ipa-boot"
 install -Dm644 desktop/org.clover.Messages.desktop "$root/usr/local/share/applications/org.clover.Messages.desktop"
 test -x "$root/usr/local/bin/clover-sms"
+install -Dm644 desktop/org.clover.Phone.desktop "$root/usr/local/share/applications/org.clover.Phone.desktop"
+test -x "$root/usr/local/bin/clover-phone"
 install -Dm644 kernel/clover-lte.desktop "$root/usr/local/share/applications/clover-lte.desktop"
 install -Dm755 kernel/mobile-start.sh "$root/etc/local.d/clover-mobile.start"
 install -Dm755 kernel/bt-start.sh "$root/etc/local.d/clover-bt.start"

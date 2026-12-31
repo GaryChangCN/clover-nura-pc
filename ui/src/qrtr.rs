@@ -247,7 +247,10 @@ impl Client {
             });
         loop {
             let v = self.read(Some(end))?;
-            if v[0] == 4 && le16(&v[3..])? == 1 && self.events.len() < 128 {
+            if v[0] == 4
+                && self.events.len() < 128
+                && (le16(&v[3..])? == 1 || (self.service == 9 && le16(&v[3..])? == 0x2e))
+            {
                 self.events.push_back(v);
                 continue;
             }

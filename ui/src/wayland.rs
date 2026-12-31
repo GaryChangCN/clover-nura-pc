@@ -36,6 +36,8 @@ pub struct Task {
 }
 pub enum Request {
     Power,
+    Wake,
+    Sleep,
     Resumed,
     Blank,
     IdleTimeout,
@@ -261,6 +263,8 @@ fn run(
         for msg in rx.try_iter() {
             match msg {
                 Request::Power => s.screen.toggle(),
+                Request::Wake => s.screen.wake(),
+                Request::Sleep => s.screen.prepare_sleep(),
                 Request::Resumed => s.screen.system_resumed(),
                 Request::Blank => s.screen.blank(),
                 Request::IdleTimeout => s.screen.reset(&q, &seat),

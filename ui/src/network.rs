@@ -21,6 +21,11 @@ struct Snapshot {
     hardware: bool,
     device: String,
     aps: Vec<Ap>,
+    resume: Option<((i32, u64, u8), String, String)>,
+    disconnected: bool,
+}
+fn eligible(radio: bool, hw: bool, state: u32, automatic: bool, idle: bool) -> bool {
+    radio && hw && state == 30 && automatic && idle
 }
 fn auth(rsn: u32, wpa: u32, flags: u32) -> &'static str {
     if rsn & 0x400 != 0 {
@@ -55,6 +60,13 @@ mod nm {
         fn nm_device_wifi_get_access_points(d: Ptr) -> *const GPtrArray;
         fn nm_device_wifi_get_active_access_point(d: Ptr) -> Ptr;
         fn nm_device_get_state(d: Ptr) -> u32;
+        fn nm_device_get_autoconnect(d: Ptr) -> i32;
+        fn nm_connection_get_setting_connection(c: Ptr) -> Ptr;
+        fn nm_connection_get_setting_wireless(c: Ptr) -> Ptr;
+        fn nm_setting_wireless_get_mode(s: Ptr) -> *const c_char;
+        fn nm_setting_connection_get_autoconnect(s: Ptr) -> i32;
+        fn nm_setting_connection_get_autoconnect_priority(s: Ptr) -> i32;
+        fn nm_setting_connection_get_timestamp(s: Ptr) -> u64;
         fn nm_device_connection_valid(d: Ptr, c: Ptr) -> i32;
         fn nm_access_point_connection_valid(ap: Ptr, c: Ptr) -> i32;
         fn nm_access_point_get_ssid(ap: Ptr) -> *mut GBytes;
@@ -99,6 +111,13 @@ mod nm {
                     return Some(data);
                 }
                 let active = nm_device_wifi_get_active_access_point(dev);
+                data.disconnected = eligible(
+                    data.enabled,
+                    data.hardware,
+                    nm_device_get_state(dev),
+                    nm_device_get_autoconnect(dev) != 0,
+                    active.is_null(),
+                );
                 let saved = list(nm_client_get_connections(c))
                     .into_iter()
                     .filter(|p| nm_device_connection_valid(dev, *p) != 0)
@@ -115,6 +134,31 @@ mod nm {
                     }
                     let ssid = std::slice::from_raw_parts(raw as *const u8, len).to_vec();
                     let title = String::from_utf8_lossy(&ssid).replace(char::is_control, "�");
+                    if data.disconnected {
+                        for &p in &saved {
+                            let s = nm_connection_get_setting_connection(p);
+                            let wifi = nm_connection_get_setting_wireless(p);
+                            if s.is_null()
+                                || wifi.is_null()
+                                || nm_setting_connection_get_autoconnect(s) == 0
+                                || nm_access_point_connection_valid(ap, p) == 0
+                            {
+                                continue;
+                            }
+                            let mode = nm_setting_wireless_get_mode(wifi);
+                            if !mode.is_null() && CStr::from_ptr(mode) != c"infrastructure" {
+                                continue;
+                            }
+                            let rank = (
+                                nm_setting_connection_get_autoconnect_priority(s),
+                                nm_setting_connection_get_timestamp(s),
+                                nm_access_point_get_strength(ap),
+                            );
+                            if data.resume.as_ref().is_none_or(|old| old.0 < rank) {
+                                data.resume = Some((rank, path(p), path(ap)));
+                            }
+                        }
+                    }
                     let profile = saved
                         .iter()
                         .find(|p| nm_access_point_connection_valid(ap, **p) != 0)
@@ -147,6 +191,49 @@ mod nm {
             .ok()
             .flatten()
     }
+}
+// A user-restricted profile may only become eligible after desktop login.
+// Give NM the first attempt. Never turn a radio on, or retry a failed password.
+pub fn restore() {
+    spawn(async {
+        for delay in [5, 13] {
+            glib::timeout_future_seconds(delay).await;
+            let Some(s) = gio::spawn_blocking(nm::snapshot).await.ok().flatten() else {
+                continue;
+            };
+            if !s.enabled || !s.hardware {
+                return;
+            }
+            if s.device.is_empty() {
+                continue;
+            }
+            if !s.disconnected {
+                return;
+            }
+            if let Some((_, profile, ap)) = s.resume {
+                let obj = |s: &str| ObjectPath::try_from(s).expect("NM path");
+                let _ = call(
+                    ROOT,
+                    NM,
+                    "ActivateConnection",
+                    Some((obj(&profile), obj(&s.device), obj(&ap)).to_variant()),
+                )
+                .await;
+                return;
+            }
+        }
+    });
+}
+#[test]
+fn login_restore_gate() {
+    assert!(eligible(true, true, 30, true, true));
+    for state in [0, 10, 20, 40, 60, 70, 100, 110, 120] {
+        assert!(!eligible(true, true, state, true, true))
+    }
+    assert!(!eligible(false, true, 30, true, true));
+    assert!(!eligible(true, false, 30, true, true));
+    assert!(!eligible(true, true, 30, false, true));
+    assert!(!eligible(true, true, 30, true, false));
 }
 type Props = HashMap<&'static str, glib::Variant>;
 fn profile(ap: &Ap, pass: &str) -> HashMap<&'static str, Props> {

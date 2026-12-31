@@ -215,3 +215,10 @@ popover .app-menu .recent button {padding:0 10px;}
 .messages .bubble.outgoing {background:#dcecff;}
 .messages .bubble button {min-width:40px; padding:0; color:#546173;}
 .messages .heading {font-size:22px;}
+
+.phone entry {font-size:23px; min-height:46px; border-radius:7px;}
+.phone grid button {background:#fff; border:1px solid #dce4ee; font-size:20px;}
+.phone grid button:hover {background:#f7fbff;}
+.phone grid button:active {background:#dceaff;}
+.phone button.suggested-action {background:#087746; color:white;}
+.phone button.destructive-action {background:#ba2c20; color:white;}

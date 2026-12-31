@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=电话
+Name[en]=Phone
+Comment=拨打和接听 VoLTE 电话
+Exec=/usr/local/bin/clover-phone
+TryExec=/usr/local/bin/clover-phone
+Icon=call-start
+Terminal=false
+Categories=Network;Telephony;
+Keywords=电话;通话;VoLTE;Phone;
+StartupWMClass=org.clover.Phone

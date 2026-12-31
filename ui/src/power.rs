@@ -109,6 +109,19 @@ fn choices(stack: &gtk::Stack) -> gtk::Box {
     page
 }
 
+fn sleep_kind(states: &str) -> &'static str {
+    match states.split_whitespace().find(|s| s.starts_with('[')) {
+        Some("[deep]") => "深度睡眠",
+        Some("[s2idle]") => "浅睡眠",
+        _ => "睡眠",
+    }
+}
+#[test]
+fn active_sleep_mode() {
+    assert_eq!(sleep_kind("[s2idle] deep"), "浅睡眠");
+    assert_eq!(sleep_kind("s2idle [deep]"), "深度睡眠");
+    assert_eq!(sleep_kind(""), "睡眠");
+}
 fn confirmation(stack: &gtk::Stack, choice: Choice) -> gtk::Box {
     let page = v(16);
     pad(&page, 18);
@@ -118,7 +131,10 @@ fn confirmation(stack: &gtk::Stack, choice: Choice) -> gtk::Box {
     page.append(&title);
     let mut detail = match choice.target {
         Target::Session("Suspend") => {
-            "应用会暂停，网络可能断开。短按电源键唤醒，睡眠不会锁屏。".to_owned()
+            format!(
+                "将进入{}，应用会暂停，网络可能断开。短按电源键唤醒，睡眠不会锁屏。",
+                sleep_kind(&read("/sys/power/mem_sleep"))
+            )
         }
         Target::Session(_) => "应用将关闭，未保存的内容会丢失。".to_owned(),
         Target::Boot(_) => "管理员验证通过后会立即重启，请先保存文件并关闭应用。".to_owned(),
@@ -184,18 +200,30 @@ async fn execute(target: Target) -> Result<(), &'static str> {
             let bus = gio::bus_get_future(gio::BusType::System)
                 .await
                 .map_err(|_| "无法连接系统服务")?;
-            bus.call_future(
-                Some("org.freedesktop.login1"),
-                "/org/freedesktop/login1",
-                "org.freedesktop.login1.Manager",
-                method,
-                Some(&(true,).to_variant()),
-                None,
-                gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-                120_000,
-            )
-            .await
-            .map_err(|_| "系统未接受请求，请检查正在运行的应用和权限")?;
+            let app = gio::Application::default().filter(|_| method == "Suspend");
+            if let Some(a) = &app {
+                // Allow the compositor to quiesce DSI before MDSS clocks stop.
+                a.activate_action("prepare-sleep", None);
+                glib::timeout_future(Duration::from_millis(450)).await;
+            }
+            let result = bus
+                .call_future(
+                    Some("org.freedesktop.login1"),
+                    "/org/freedesktop/login1",
+                    "org.freedesktop.login1.Manager",
+                    method,
+                    Some(&(true,).to_variant()),
+                    None,
+                    gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+                    120_000,
+                )
+                .await;
+            if result.is_err() {
+                if let Some(a) = app {
+                    a.activate_action("cancel-sleep", None);
+                }
+                return Err("系统未接受请求，请检查正在运行的应用和权限");
+            }
             Ok(())
         }
         Target::Boot(mode) => {
