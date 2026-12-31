@@ -134,17 +134,25 @@ pub fn listen() {
                 if let Ok(mut client) = conn {
                     let _ = fs::write(runtime(), std::process::id().to_string());
                     wait = 2;
-                    let _ = client.receive(|pdu| match incoming(pdu) {
-                        Ok(new) => {
-                            if new {
-                                glib::MainContext::default().invoke(|| {
-                                    launch(&["notify-send", "短信", "收到新消息，打开短信查看"])
-                                });
+                    let _ = client.receive(
+                        |pdu| match incoming(pdu) {
+                            Ok(new) => {
+                                if new {
+                                    glib::MainContext::default().invoke(|| {
+                                        launch(&["notify-send", "短信", "收到新消息，打开短信查看"])
+                                    });
+                                }
+                                true
                             }
-                            true
-                        }
-                        Err(_) => false,
-                    });
+                            Err(_) => false,
+                        },
+                        |status| {
+                            let _ = fs::write(
+                                glib::user_runtime_dir().join("clover-sms-result"),
+                                status,
+                            );
+                        },
+                    );
                 }
                 let _ = fs::remove_file(runtime());
                 std::thread::sleep(Duration::from_secs(wait));

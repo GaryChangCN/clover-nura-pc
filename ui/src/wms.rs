@@ -12,6 +12,21 @@ pub fn transport() -> Result<bool> {
         _ => Err(std::io::ErrorKind::NotConnected.into()),
     }
 }
+// WMS Event Report carries a TPDU and an optional, separate SMSC (0x15).
+// Unlike Raw Read, the first byte in the transfer is the TPDU flags.
+// Reassemble the length-prefixed SMSC expected by the 3GPP PDU decoder.
+fn transfer_pdu(tpdu: &[u8], smsc: Option<&[u8]>) -> Vec<u8> {
+    let sc = smsc.unwrap_or_default();
+    let mut pdu = Vec::with_capacity(1 + sc.len() + tpdu.len());
+    if sc.is_empty() || sc.len() > 255 {
+        pdu.push(0);
+    } else {
+        pdu.push(sc.len() as u8);
+        pdu.extend_from_slice(sc);
+    }
+    pdu.extend_from_slice(tpdu);
+    pdu
+}
 impl Client {
     pub fn open() -> Result<Self> {
         Self::connect(5)
@@ -61,7 +76,11 @@ impl Client {
         }
         Ok(data[4..].to_vec())
     }
-    pub fn receive(&mut self, mut save: impl FnMut(&[u8]) -> bool) -> Result<()> {
+    pub fn receive(
+        &mut self,
+        mut save: impl FnMut(&[u8]) -> bool,
+        mut report: impl FnMut(&'static str),
+    ) -> Result<()> {
         loop {
             let v = match self.events.pop_front() {
                 Some(v) => v,
@@ -71,11 +90,30 @@ impl Client {
                 continue;
             }
             if let Ok(d) = tlv(&v[7..], 0x11) {
-                if d.len() < 8 || d[5] != 6 || le16(&d[6..])? as usize != d.len() - 8 {
+                if d.len() < 8 || le16(&d[6..])? as usize != d.len() - 8 {
+                    report("truncated");
                     continue;
                 }
-                let accepted = save(&d[8..]);
-                if accepted && d[0] == 0 {
+                if d[5] != 6 {
+                    report("unsupported");
+                    continue;
+                }
+                let sc = tlv(&v[7..], 0x15).ok();
+                let raw = &d[8..];
+                let pdu = transfer_pdu(raw, sc);
+                // Some firmware returns a complete PDU when there is no
+                // separate SMSC. Never retry storage after an I/O error.
+                let accepted = if sc.is_none() && crate::pdu::decode(&pdu).is_none() {
+                    save(raw)
+                } else {
+                    save(&pdu)
+                };
+                if !accepted {
+                    report("not-saved");
+                    continue;
+                }
+                report("saved");
+                if d[0] == 0 {
                     let mut info = d[1..5].to_vec();
                     info.extend([1, 1]);
                     let mut fields = vec![(1, info.as_slice())];
@@ -84,7 +122,11 @@ impl Client {
                             fields.push((0x12, ims))
                         }
                     }
-                    self.request(0x37, &fields)?;
+                    if let Err(err) = self.request(0x37, &fields) {
+                        report("ack-failed");
+                        return Err(err);
+                    }
+                    report("acknowledged");
                 }
             } else if let Ok([storage, idx @ ..]) = tlv(&v[7..], 0x10) {
                 if *storage <= 1 && idx.len() == 4 {
@@ -194,4 +236,21 @@ fn telephony_probe() {
         c.request(0x4a, &[])
             .and_then(|r| tlv(&r, 0x10)?.first().copied().ok_or_else(invalid))
     );
+}
+
+#[test]
+fn separate_service_center() {
+    let mut tpdu = [
+        0x04, 3, 145, 0x21, 0xf3, 0, 8, 0x62, 0x21, 0x13, 0x21, 0x41, 0, 0, 4, 0x4f, 0x60, 0x59,
+        0x7d,
+    ];
+    for first in [0, 4, 0x24] {
+        tpdu[0] = first;
+        for sc in [None, Some(&[0x91, 0x21, 0xf3][..])] {
+            let pdu = transfer_pdu(&tpdu, sc);
+            let decoded = crate::pdu::decode(&pdu).unwrap();
+            assert_eq!(decoded.body, "你好");
+            assert_eq!(decoded.peer, "+123");
+        }
+    }
 }
