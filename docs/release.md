@@ -209,6 +209,23 @@ RC1 第一次从 TWRP 经 Fastboot 启动时，内核在第 19 秒收到基带�
 
 使用自动解锁的语音服务需要新版 UI 和迁移工具。回退到旧 UI 前，先在新版切回手动解锁并保存。完整快照包含自动解锁材料，按[语音说明](voice.md)保护。
 
+## v0.8.1 构建与安装
+
+[v0.8.1 正式版](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.8.1) 修复 OTG 自动检测和带电扩展坞识别。v0.8.0 原版 IPA2 用户只需按 [USB 补丁安装与回退指南](usb-upgrade.md) 更新驱动和启动入口。已安装这两项修复的设备可跳过。设置中的在线组件更新独立进行。
+
+[ARM64 组件](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52949852050)通过 54 项自动检查，另有 5 项跳过。[镜像工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52950292750)使用提交 `0b2a2ca`。版本标签另含安装说明和官网更新。下表记录本次构建输入，Actions 产物过期后请按[构建顺序](#一个版本的构建顺序)重新生成配套产物，勿将本版 USB 补丁用于重建后的不同内核。
+
+| 工作流输入 | 本次使用的产物 |
+| --- | --- |
+| `ui_run` | `52949852050-1` |
+| `ipa_run` | [52921211891-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52921211891)，沿用 v0.8.0 内核 |
+| `usb_tree_run` | [52922331949-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52922331949)，沿用 v0.8.0 设备树 |
+| `usb_port_run` | [52947296184-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52947296184)，修订版 `clover-pd.ko` |
+
+完整镜像保存在桌面工作流的 `cloverlte-desktop` 产物中。`cloverlte-components` 只包含组件包和构建清单。公开附件另含 USB 补丁、对应源码和许可信息。校验时可仅筛选已下载文件对应的条目。
+
+[样机记录](bring-up.md#dual-role-dock-regression)来自在 v0.8.0 系统上部署启动入口和修订模块的分步验证。未对新组装的完整镜像另行刷机验收。
+
 ## v0.8.0 构建与安装
 
 [ARM64 组件 52933406031](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52933406031) 通过 54 项测试，另有 5 项需要单独环境，未运行。[桌面镜像 52934077834](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52934077834) 使用提交 `a73e6d9`，检查发行版和 IPA2 两套引导与同一份 ext4 根文件系统。版本标签另含验收记录和实机截图，构建输入相同。
