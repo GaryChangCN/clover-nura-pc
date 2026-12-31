@@ -12,7 +12,7 @@
 
 - **触控与键鼠**　从居中的开始菜单搜索应用。点任务栏上的鼠标图标，整块屏幕就能当触摸板，三指触摸即可退出。
 - **中文输入**　屏幕键盘可在[全键盘和九宫格拼音](docs/usage.md#键盘与语音)之间切换。在可拖动的输入浮标上还可启用[云端语音识别](docs/voice.md)。
-- **浏览与开发**　Firefox 使用 GPU 渲染，已实测[本地 720p 和 1080p H.264 硬解](docs/bring-up.md#firefox-venus-h264)。默认终端为 Foot，另有 Alacritty、Git、OpenSSH 客户端和 OpenCode 命令行。
+- **浏览与开发**　Firefox 使用 GPU 渲染，已实测[本地 720p 和 1080p H.264 硬解](docs/bring-up.md#firefox-venus-h264)。默认终端为 Foot，另有 Alacritty、Git、htop、[OpenSSH](docs/usage.md#远程登录) 和 OpenCode 命令行。
 - **个人数据迁移**　日常桌面更新沿用原主目录。重刷前可用 [clover-data](docs/release.md#保留数据升级和重刷) 离线备份文件、Firefox 配置和密钥环，校验后迁回新系统。
 
 [常用快捷键](docs/usage.md#快捷键) · [硬件支持范围](docs/usage.md#硬件支持范围) · [实机测试记录](docs/bring-up.md)
@@ -25,7 +25,7 @@
 **首次登录与管理员账号**　桌面自动登录 `user`。原始镜像锁定了 `user` 和 `root` 的密码，**没有通用默认密码**。全新安装请先[设置自己的密码](docs/release.md#首次登录与管理员权限)，之后用 `sudo` 并输入 `user` 的密码。保留数据升级沿用原账号密码。
 
 1. **准备备份。** 先阅读[启动安全](docs/release.md#启动安全)，备份个人数据、原机引导和恢复分区，确认能够回退。
-2. **构建镜像。** [公开版本](https://github.com/GaryChangCN/clover-nura-pc/releases)提供源码、构建清单和校验文件。完整镜像包含第三方固件，需按[构建指南](docs/release.md#一个版本的构建顺序)自行生成。
+2. **构建镜像。** [公开版本](https://github.com/GaryChangCN/clover-nura-pc/releases)提供源码、Clover 组件更新包、构建清单和校验文件。完整镜像包含第三方固件，需按[构建指南](docs/release.md#一个版本的构建顺序)自行生成。
 3. **先试启动。** 核对同一批次的引导镜像、根文件系统和校验值。建议先用 [microSD 临时引导](docs/release.md#可选的干净-microsd-验收)，确认显示、触控和网络可用后再考虑内置安装。
 
 安装后，可在「设置 → 关于与更新」检查 [Clover 组件更新](docs/usage.md#关于与更新)。以上功能以主分支为准，公开版本见 [Releases](https://github.com/GaryChangCN/clover-nura-pc/releases)。

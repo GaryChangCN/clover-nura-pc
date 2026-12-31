@@ -69,12 +69,16 @@ QT_IM_MODULE=wayland
 ENV
 # Do not share host keys or allow SSH password login in public images.
 rm -f "$root"/etc/ssh/ssh_host_*key*
-sed -i '1iPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no' "$root/etc/ssh/sshd_config"
-for bin in curl git ssh scp sftp lxqt-config swaybg python3 alacritty foot firefox wlr-randr fcitx5 fcitx5-remote rime_deployer nm-connection-editor pcmanfm-qt nm-applet lxqt-policykit-agent nmtui; do
+# Listen on USB and LAN even if the address is assigned after sshd starts.
+sed -i '1iAddressFamily any\nListenAddress 0.0.0.0:22\nListenAddress [::]:22\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no' "$root/etc/ssh/sshd_config"
+grep -Eq 'tcp dport 22 accept' "$root/etc/nftables.d/50_sshd.nft"
+grep -Fq 'include "/etc/nftables.d/*.nft"' "$root/etc/nftables.nft"
+for bin in curl git htop ssh scp sftp lxqt-config swaybg python3 alacritty foot firefox wlr-randr fcitx5 fcitx5-remote rime_deployer nm-connection-editor pcmanfm-qt nm-applet lxqt-policykit-agent nmtui; do
     test -x "$root/usr/bin/$bin" || { echo "Missing $bin"; exit 1; }
 done
 test -L "$root/etc/runlevels/default/sshd" || ln -s /etc/init.d/sshd "$root/etc/runlevels/default/sshd"
 test -e "$root/etc/init.d/sshd"
+chroot "$root" /usr/bin/htop --version
 chroot "$root" /usr/bin/git --version
 chroot "$root" /usr/bin/curl --version
 chroot "$root" /usr/bin/ssh -V

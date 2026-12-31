@@ -52,7 +52,7 @@ pm() { python3 "$pmb" -y --details-to-stdout "$@"; }
 # Fresh runner, use the work directory format of the pinned pmbootstrap.
 (cd "$RUNNER_TEMP/pmbootstrap" && python3 -c "import pmb.config; print(pmb.config.work_version)") > "$work/version"
 packages=bootmac,dtc,mkbootimg-osm0sis,kmod,util-linux-misc,qmi-utils,libqmi,libqrtr-glib,networkmanager-cli,iproute2,sudo-rs,labwc,alacritty,foot,lxqt-policykit,pcmanfm-qt,qt6-qtwayland,bluez,bluez-openrc,blueman,network-manager-applet,tinydm,elogind,polkit-elogind,mesa-dri-gallium,mesa-egl,xwayland,dbus,dbus-openrc,postmarketos-base-ui-audio,brightnessctl,upower,font-dejavu,font-noto-cjk,fcitx5,fcitx5-rime,rime-plum-data,fcitx5-gtk3,fcitx5-qt,librime-tools,librime-plugin-lua,libnotify,xprop,wlr-randr,wl-clipboard,firefox,adwaita-icon-theme,qt6-qtsvg,libpulse-mainloop-glib,mako,swaybg,grim,lxqt-config,lxqt-qtplugin,breeze-icons,iio-sensor-proxy,iio-sensor-proxy-udev,iio-sensor-proxy-openrc,python3,libcurl,gdk-pixbuf,gtk4.0,gtk4-layer-shell,libnm,fcitx5-gtk4,reboot-mode
-packages+=,ca-certificates,curl,git,openssh-client-default,libstdc++
+packages+=,ca-certificates,curl,git,htop,openssh-client-default,openssh-server-pam,openssh-nftrules,libstdc++
 packages+=,pipewire,pipewire-pulse,wireplumber,pulseaudio-utils,libsecret,gnome-keyring,alsa-ucm-conf-qcom-sdm660
 packages+=,gstreamer-tools,gst-plugin-pipewire,gst-plugins-base,pipewire-tools,pipewire-spa-libcamera
 packages+=,libcamera-tools,libcamera-gstreamer,libcamera-ipa
