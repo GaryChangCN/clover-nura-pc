@@ -55,9 +55,22 @@ if [[ ${CLOVER_TEST_SPEAKERS:-false} = true ]]; then
   fi
   cat ../kernel/clover-speakers.dtsi >> "arch/arm64/boot/dts/${dt%.dtb}.dts"
 fi
+if [[ ${CLOVER_TEST_USB:-false} = true ]]; then
+  for option in USB_DWC3_DUAL_ROLE USB_DWC3_QCOM USB_ROLE_SWITCH USB_XHCI_PLATFORM USB_STORAGE USB_HID; do
+    grep -qx "CONFIG_$option=y" .config
+  done
+  cat ../kernel/usb/clover-usb.dtsi >> "arch/arm64/boot/dts/${dt%.dtb}.dts"
+fi
 make -j"$(nproc)" "$dt"
 cp "arch/arm64/boot/dts/$dt" "$out/clover.dtb"
 tree="$out/clover.dtb"
+if [[ ${CLOVER_TEST_USB:-false} = true ]]; then
+  usb=/soc@0/usb@a800000
+  test "$(fdtget "$tree" "$usb" dr_mode)" = otg
+  test "$(fdtget "$tree" "$usb" role-switch-default-mode)" = peripheral
+  fdtget "$tree" "$usb" usb-role-switch
+  test "$(fdtget "$tree" "$usb" maximum-speed)" = high-speed
+fi
 test "$(fdtget "$tree" / model)" = 'Xiaomi Mi Pad 4 LTE'
 test "$(fdtget "$tree" / compatible)" = 'xiaomi,clover-lte qcom,sdm660'
 if [[ ${CLOVER_TEST_CAMERA_BUS:-false} = true ]]; then
@@ -144,6 +157,11 @@ make -s -j"$(nproc)" INSTALL_MOD_PATH="$stage" INSTALL_MOD_STRIP=1 modules_insta
 dir="$stage/lib/modules/$rel"
 unlink "$dir/build" || true
 if test -L "$dir/source"; then unlink "$dir/source"; fi
+if [[ ${CLOVER_TEST_USB:-false} = true ]]; then
+  mkdir "$RUNNER_TEMP/usb-abi"
+  cp Module.symvers "$out"/{config,release,source.txt} "$RUNNER_TEMP/usb-abi/"
+  grep -w usb_role_switch_set_role Module.symvers
+fi
 depmod -b "$stage" -F System.map "$rel"
 if [[ ${CLOVER_TEST_CAMERA_SENSORS:-false} = true ]]; then
   for mod in ov13855 s5k5e8 i2c-qcom-cci qcom-camss; do

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// SDM660 USB2 wiring and clocks from sdm630.dtsi and the Clover board.
+// Use the flat QCOM glue for QSCRATCH transitions on USB role changes.
+/delete-node/ &usb3;
+
+&{/soc@0} {
+    clover_usb: usb@a800000 {
+        compatible = "qcom,sdm660-dwc3", "qcom,snps-dwc3";
+        reg = <0x0a800000 0x100000>;
+        clocks = <&gcc GCC_CFG_NOC_USB3_AXI_CLK>,
+                 <&gcc GCC_USB30_MASTER_CLK>,
+                 <&gcc GCC_AGGRE2_USB3_AXI_CLK>,
+                 <&gcc GCC_USB30_SLEEP_CLK>,
+                 <&gcc GCC_USB30_MOCK_UTMI_CLK>;
+        clock-names = "cfg_noc", "core", "iface", "sleep", "mock_utmi";
+        assigned-clocks = <&gcc GCC_USB30_MOCK_UTMI_CLK>, <&gcc GCC_USB30_MASTER_CLK>;
+        assigned-clock-rates = <19200000>, <120000000>;
+        interrupts = <GIC_SPI 131 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 180 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 347 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 133 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 243 IRQ_TYPE_LEVEL_HIGH>;
+        interrupt-names = "dwc_usb3", "pwr_event", "qusb2_phy",
+                          "hs_phy_irq", "ss_phy_irq";
+        power-domains = <&gcc USB_30_GDSC>;
+        resets = <&gcc GCC_USB_30_BCR>;
+        qcom,select-utmi-as-pipe-clk;
+        snps,dis_u2_susphy_quirk;
+        snps,dis_enblslpm_quirk;
+        snps,parkmode-disable-ss-quirk;
+        snps,dis-u1-entry-quirk;
+        snps,dis-u2-entry-quirk;
+        snps,hird-threshold = /bits/ 8 <0>;
+        phys = <&qusb2phy0>;
+        phy-names = "usb2-phy";
+        maximum-speed = "high-speed";
+        dr_mode = "otg";
+        usb-role-switch;
+        role-switch-default-mode = "peripheral";
+        status = "okay";
+    };
+};
+
+&spmi_bus {
+    pmic@0 {
+        // Only the port events. The SMB2 charger retains USBIN and ICL.
+        typec@1300 {
+            compatible = "xiaomi,clover-pm660-usb";
+            reg = <0x1300>;
+            interrupts = <0x0 0x13 0x7 IRQ_TYPE_EDGE_RISING>,
+                         <0x0 0x11 0x0 IRQ_TYPE_EDGE_RISING>,
+                         <0x0 0x11 0x1 IRQ_TYPE_EDGE_RISING>;
+            interrupt-names = "type-c-change", "otg-fail", "otg-overcurrent";
+            usb-controller = <&clover_usb>;
+        };
+    };
+};

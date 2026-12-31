@@ -6,6 +6,10 @@ on:
         description: "LTE diagnostic DTBs only, including a reference tree for byte comparison"
         type: boolean
         default: false
+      test_usb:
+        description: "8-inch LTE only · USB role-switch test, default to device"
+        type: boolean
+        default: false
       test_speakers:
         description: "8-inch LTE only · experimental dual TAS2557 routing"
         type: boolean
@@ -40,11 +44,19 @@ jobs:
           sudo apt-get install -y build-essential clang lld llvm bc bison flex libssl-dev libelf-dev kmod zstd device-tree-compiler
       - name: Compile 8-inch LTE kernel, device tree and modules
         env:
+          CLOVER_TEST_USB: ${{ inputs.test_usb }}
           CLOVER_TREES_ONLY: ${{ inputs.trees_only }}
           CLOVER_TEST_SPEAKERS: ${{ inputs.test_speakers }}
           CLOVER_TEST_CAMERA_BUS: ${{ inputs.test_camera_bus }}
           CLOVER_TEST_CAMERA_SENSORS: ${{ inputs.test_camera_sensors }}
         run: bash kernel/build.sh
+      - uses: actions/upload-artifact@v4
+        if: inputs.test_usb && !inputs.trees_only
+        with:
+          name: clover-usb-abi-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/usb-abi/
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         if: inputs.test_camera_sensors
         with:

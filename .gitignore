@@ -33,6 +33,12 @@
 !/kernel/config-sdm660
 !/kernel/msft-vendor-unlock.patch
 !/kernel/usb-check.rs
+!/kernel/usb/
+!/kernel/usb/*.dtsi
+!/kernel/usb/*.c
+!/kernel/usb/Makefile
+!/kernel/usb/*.sh
+!/kernel/usb/README.md
 !/kernel/*.sh
 !/kernel/*.py
 !/kernel/clover-lte.desktop
