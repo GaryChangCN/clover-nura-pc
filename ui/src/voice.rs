@@ -27,7 +27,7 @@ fn metadata(data: &Value) -> Value {
     for id in PROVIDERS {
         if data[id]["record"].is_string() {
             let row = &data[id];
-            out[id] = json!({"record":row["record"],"option":row["option"],"persistent":row["persistent"]==true,"vault":row["vault"]==true});
+            out[id] = json!({"record":row["record"],"option":row["option"],"persistent":row["persistent"]==true,"vault":row["vault"]==true,"auto":automatic(row)});
         }
     }
     out
@@ -61,10 +61,14 @@ async fn keyring(op: &str, id: &str, row: &Value, input: Option<&Value>) -> Repl
         | gio::SubprocessFlags::STDERR_PIPE;
     let launcher = gio::SubprocessLauncher::new(flags);
     if row["vault"] == true {
-        if !vault_dir().join("bus").exists() {
+        let auto = automatic(row);
+        if auto {
+            ensure_auto(op == "store").await?;
+        }
+        if !vault_dir(auto).join("bus").exists() {
             return Err("请先解锁语音密钥环");
         }
-        vault_env(&launcher);
+        vault_env(&launcher, auto);
     }
     let proc = launcher
         .spawn(
@@ -110,7 +114,15 @@ async fn selected(cfg: &Value) -> Reply<Service> {
     }
     Service::from_config(&data)
 }
-async fn update(id: &str, credentials: Option<Value>, persistent: bool) -> Reply<&'static str> {
+#[derive(Clone, Copy, PartialEq)]
+enum Storage {
+    Session,
+    Manual,
+    Auto,
+}
+
+async fn update(id: &str, credentials: Option<Value>, storage: Storage) -> Reply<&'static str> {
+    let persistent = storage != Storage::Session;
     let mut cfg = load();
     let old = cfg[id].clone();
     let Some(mut creds) = credentials else {
@@ -132,7 +144,7 @@ async fn update(id: &str, credentials: Option<Value>, persistent: bool) -> Reply
     cfg["provider"] = json!(id);
     cfg[id] = creds.clone();
     Service::from_config(&cfg)?;
-    cfg[id] = json!({"option":creds["option"],"record":glib::uuid_string_random().as_str(),"persistent":persistent,"vault":persistent});
+    cfg[id] = json!({"option":creds["option"],"record":glib::uuid_string_random().as_str(),"persistent":persistent,"vault":persistent,"auto":storage==Storage::Auto});
     keyring("store", id, &cfg[id], Some(&creds)).await?;
     if keyring("lookup", id, &cfg[id], None).await.as_ref() != Ok(&creds) {
         let _ = keyring("clear", id, &cfg[id], None).await;
@@ -149,20 +161,31 @@ async fn update(id: &str, credentials: Option<Value>, persistent: bool) -> Reply
 }
 // A separate login collection keeps TinyDM's PAM keyring untouched. The bus
 // belongs to this login only. Never save the user's passphrase for auto-login.
-fn vault_dir() -> std::path::PathBuf {
+fn automatic(row: &Value) -> bool {
+    row["persistent"] == true && row["vault"] == true && row["auto"] == true
+}
+fn vault_data(auto: bool) -> std::path::PathBuf {
+    glib::user_data_dir().join(if auto {
+        "clover/voice-auto-keyring"
+    } else {
+        "clover/voice-keyring"
+    })
+}
+fn vault_dir(auto: bool) -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     std::env::var_os("DBUS_SESSION_BUS_ADDRESS").hash(&mut hash);
-    glib::user_runtime_dir().join(format!("clover-vault-{:x}", hash.finish()))
+    let name = if auto {
+        "clover-auto-vault"
+    } else {
+        "clover-vault"
+    };
+    glib::user_runtime_dir().join(format!("{name}-{:x}", hash.finish()))
 }
-fn vault_env(launcher: &gio::SubprocessLauncher) {
-    let dir = vault_dir();
+fn vault_env(launcher: &gio::SubprocessLauncher, auto: bool) {
+    let dir = vault_dir(auto);
     launcher.setenv("XDG_RUNTIME_DIR", &dir, true);
-    launcher.setenv(
-        "XDG_DATA_HOME",
-        glib::user_data_dir().join("clover/voice-keyring"),
-        true,
-    );
+    launcher.setenv("XDG_DATA_HOME", vault_data(auto), true);
     launcher.setenv(
         "DBUS_SESSION_BUS_ADDRESS",
         format!("unix:path={}/bus", dir.display()),
@@ -170,13 +193,118 @@ fn vault_env(launcher: &gio::SubprocessLauncher) {
     );
     launcher.unsetenv("GNOME_KEYRING_CONTROL");
 }
-async fn unlock(password: String) -> Reply<()> {
+// This random secret opens ONLY a separate voice collection. Never cache a
+// user's password, unlock the desktop login keyring, or promote session keys.
+fn auto_secret(path: &std::path::Path, create: bool) -> std::io::Result<String> {
+    use ring::rand::{SecureRandom, SystemRandom};
+    use std::{
+        fs,
+        io::{Read, Write},
+        os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    };
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let dir = path.parent().ok_or_else(invalid)?;
+    if create {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+    }
+    let uid = unsafe { libc::geteuid() };
+    let m = dir.symlink_metadata()?;
+    if !m.is_dir() || m.uid() != uid || m.mode() & 0o077 != 0 {
+        return Err(invalid());
+    }
+    if create && !path.try_exists()? {
+        let mut bytes = [0u8; 32];
+        SystemRandom::new()
+            .fill(&mut bytes)
+            .map_err(|_| invalid())?;
+        let value = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(value.as_bytes())?;
+        file.sync_all()?;
+        fs::File::open(dir)?.sync_all()?;
+    }
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let m = f.metadata()?;
+    if !m.is_file() || m.uid() != uid || m.mode() & 0o077 != 0 || m.nlink() != 1 {
+        return Err(invalid());
+    }
+    let mut value = String::new();
+    f.take(65).read_to_string(&mut value)?;
+    if value.len() != 64 || !value.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(invalid());
+    }
+    Ok(value)
+}
+async fn ensure_auto(create: bool) -> Reply<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let runtime = vault_dir(true);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&runtime)
+        .map_err(|_| LOCKED)?;
+    let lock = std::fs::File::open(&runtime).map_err(|_| LOCKED)?;
+    for _ in 0..100 {
+        if lock.try_lock().is_ok() {
+            if runtime.join("ready").is_file() && runtime.join("bus").exists() {
+                return Ok(());
+            }
+            let data = vault_data(true).join("keyrings/login.keyring");
+            let path = glib::home_dir().join(".local/state/clover-voice/unlock");
+            if !create && !data.is_file() {
+                return Err(LOCKED);
+            }
+            let secret = auto_secret(&path, create && !data.exists()).map_err(|_| LOCKED)?;
+            unlock(secret, true).await?;
+            std::fs::write(runtime.join("ready"), b"").map_err(|_| LOCKED)?;
+            return Ok(());
+        }
+        glib::timeout_future(Duration::from_millis(100)).await;
+    }
+    Err(LOCKED)
+}
+pub fn startup() {
+    let cfg = load();
+    if PROVIDERS.iter().any(|&id| automatic(&cfg[id])) {
+        spawn(async {
+            if ensure_auto(false).await.is_err() {
+                eprintln!("无法自动解锁语音密钥环");
+            }
+        })
+    }
+}
+pub async fn enable_auto() -> Reply<()> {
+    let cfg = load();
+    let id = cfg["provider"]
+        .as_str()
+        .filter(|s| PROVIDERS.contains(s))
+        .ok_or(LOCKED)?;
+    if cfg[id]["persistent"] != true || cfg[id]["vault"] != true {
+        return Err("仅可迁移已长期保存的语音密钥");
+    }
+    if !automatic(&cfg[id]) {
+        let creds = keyring("lookup", id, &cfg[id], None).await?;
+        update(id, Some(creds), Storage::Auto).await?;
+    }
+    selected(&load()).await.map(|_| ())
+}
+async fn unlock(password: String, auto: bool) -> Reply<()> {
     use std::os::unix::fs::DirBuilderExt;
     if password.is_empty() {
         return Err("请输入密钥环密码");
     }
-    let dir = vault_dir();
-    for path in [&dir, &glib::user_data_dir().join("clover/voice-keyring")] {
+    let dir = vault_dir(auto);
+    for path in [&dir, &vault_data(auto)] {
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -187,7 +315,7 @@ async fn unlock(password: String) -> Reply<()> {
         | gio::SubprocessFlags::STDOUT_PIPE
         | gio::SubprocessFlags::STDERR_SILENCE;
     let launcher = gio::SubprocessLauncher::new(flags);
-    vault_env(&launcher);
+    vault_env(&launcher, auto);
     let run = |cmd: &[&str], data: String| {
         let child = launcher.spawn(&cmd.iter().map(std::ffi::OsStr::new).collect::<Vec<_>>());
         async move {
@@ -262,7 +390,7 @@ async fn unlock(password: String) -> Reply<()> {
 fn unlock_dialog(s: Rc<settings::Settings>) {
     let dialog = settings::dialog(&s.win, "解锁语音密钥环");
     let help =
-        label("请输入语音密钥环密码。首次使用时将用此密码创建密钥环。自动登录后需手动解锁一次。");
+        label("请输入语音密钥环密码。首次使用时将用此密码创建密钥环。此密码只用于手动解锁。");
     help.set_wrap(true);
     help.set_max_width_chars(26);
     dialog.content_area().append(&help);
@@ -279,7 +407,7 @@ fn unlock_dialog(s: Rc<settings::Settings>) {
             let value = password.text().to_string();
             password.set_text("");
             s.lock(true);
-            let result = unlock(value).await;
+            let result = unlock(value, false).await;
             s.lock(false);
             s.message(result.err().unwrap_or("语音密钥环已解锁"));
         }
@@ -289,12 +417,12 @@ fn change(
     s: Rc<settings::Settings>,
     id: &'static str,
     credentials: Option<Value>,
-    persistent: bool,
+    storage: Storage,
 ) {
     s.lock(true);
     s.message("正在访问系统密钥环…");
     spawn(async move {
-        let result = update(id, credentials, persistent).await;
+        let result = update(id, credentials, storage).await;
         s.lock(false);
         match result {
             Ok(msg) => {
@@ -305,6 +433,27 @@ fn change(
             Err(msg) => s.message(msg),
         }
     });
+}
+#[test]
+fn auto_secret_is_private_and_never_replaced() {
+    use std::{
+        fs,
+        os::unix::fs::{symlink, PermissionsExt},
+    };
+    let dir = std::env::temp_dir().join(format!("voice-test-{}", glib::uuid_string_random()));
+    let path = dir.join("key");
+    assert!(auto_secret(&path, false).is_err());
+    let key = auto_secret(&path, true).unwrap();
+    assert!(key == auto_secret(&path, false).unwrap());
+    assert!(key == auto_secret(&path, true).unwrap());
+    symlink(&path, dir.join("symlink")).unwrap();
+    assert!(auto_secret(&dir.join("symlink"), false).is_err());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(auto_secret(&path, true).is_err());
+    assert!(!automatic(
+        &json!({"vault":true,"auto":true,"persistent":false})
+    ));
+    fs::remove_dir_all(dir).unwrap();
 }
 #[test]
 fn config_never_contains_keys() {
@@ -481,7 +630,20 @@ fn provider_fields(s: &Rc<settings::Settings>, root: &gtk::Box, i: usize) {
     unlock.add_css_class("light");
     storage.append(&unlock);
     root.append(&storage);
-    let hint = label("默认仅本次登录有效。长期保存前请解锁，已有密钥可留空后保存。");
+    let auto = gtk::CheckButton::with_label("登录后自动解锁此服务");
+    auto.set_active(automatic(&saved[id]));
+    auto.set_sensitive(persist.is_active());
+    let target = auto.downgrade();
+    persist.connect_toggled(move |b| {
+        if let Some(t) = target.upgrade() {
+            t.set_sensitive(b.is_active());
+            if !b.is_active() {
+                t.set_active(false)
+            }
+        }
+    });
+    root.append(&auto);
+    let hint = label("默认仅本次登录有效。自动解锁会在本机保存随机密钥，能访问此账户或完整备份的人也能使用凭据。改为手动保存前请先解锁。");
     hint.add_css_class("muted");
     hint.set_wrap(true);
     root.append(&hint);
@@ -497,7 +659,7 @@ fn provider_fields(s: &Rc<settings::Settings>, root: &gtk::Box, i: usize) {
                 )
                 .await
                 {
-                    change(s, id, None, false)
+                    change(s, id, None, Storage::Session)
                 }
             })
         }
@@ -507,7 +669,18 @@ fn provider_fields(s: &Rc<settings::Settings>, root: &gtk::Box, i: usize) {
     let apply = button("保存并使用", move || {
         let Some(s) = weak.upgrade() else { return };
         let credentials = json!({"option":option.text().trim(),"key":key.text().trim(),"secret":secret.text().trim()});
-        change(s, id, Some(credentials), persist.is_active())
+        change(
+            s,
+            id,
+            Some(credentials),
+            if !persist.is_active() {
+                Storage::Session
+            } else if auto.is_active() {
+                Storage::Auto
+            } else {
+                Storage::Manual
+            },
+        )
     });
     apply.add_css_class("primary");
     erase.add_css_class("danger");
@@ -1036,26 +1209,28 @@ fn isolated_login() {
     );
     assert!(std::env::var("HOME").unwrap().starts_with("/tmp/"));
     glib::MainContext::default().block_on(async {
-        unlock("clover-isolated-test".into()).await.unwrap();
+        if std::env::var("CLOVER_SEED").as_deref() == Ok("yes") || !automatic(&load()["xfyun"]) {
+            unlock("clover-isolated-test".into(), false).await.unwrap();
+        }
         if std::env::var("CLOVER_SEED").as_deref() == Ok("yes") {
             update(
                 "azure",
                 Some(json!({"option":"sample","key":"temporary","secret":""})),
-                false,
+                Storage::Session,
             )
             .await
             .unwrap();
             update(
                 "xfyun",
                 Some(json!({"option":"sample","key":"sample","secret":"sample"})),
-                false,
+                Storage::Session,
             )
             .await
             .unwrap();
             update(
                 "xfyun",
                 Some(json!({"option":"sample","key":"","secret":""})),
-                true,
+                Storage::Manual,
             )
             .await
             .unwrap();
@@ -1063,6 +1238,9 @@ fn isolated_login() {
             assert!(keyring("lookup", "azure", &load()["azure"], None)
                 .await
                 .is_err());
+        }
+        if std::env::var("CLOVER_ENABLE_AUTO").is_ok() {
+            enable_auto().await.unwrap();
         }
         let service = selected(&load()).await.unwrap();
         assert!(

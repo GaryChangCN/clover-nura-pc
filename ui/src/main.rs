@@ -45,6 +45,14 @@ fn main() {
         );
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("enable-voice-autounlock") {
+        if let Err(e) = glib::MainContext::default().block_on(voice::enable_auto()) {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        println!("已启用语音自动解锁");
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("verify-voice") {
         if !glib::MainContext::default().block_on(voice::verify_selected()) {
             eprintln!("语音配置不可用，请检查密钥或解锁语音密钥环");

@@ -292,6 +292,7 @@ impl Dock {
     pub fn new(app: &gtk::Application) -> Rc<Self> {
         hotspot::watch();
         sms::listen();
+        voice::startup();
         let (ctl, events) = wayland::start();
         let win = layer(app, "clover-dock");
         let shelf = h(4);

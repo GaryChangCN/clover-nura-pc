@@ -397,7 +397,7 @@ pub fn mode_row(s: &Rc<Settings>, group: &gtk::Box, page: &'static str) {
                 if sms {
                     "将断开 IMS。之后可重新开启移动数据。"
                 } else {
-                    "仅在非漫游网络上连接。普通上网需要 Wi-Fi。收发短信可能计费。"
+                    "重启后自动恢复短信专用模式，仅限非漫游网络。普通上网需要 Wi-Fi。收发短信可能计费。"
                 },
             )
             .await;

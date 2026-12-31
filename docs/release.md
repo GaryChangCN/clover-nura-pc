@@ -203,6 +203,12 @@ RC1 第一次从 TWRP 经 Fastboot 启动时，内核在第 19 秒收到基带�
 
 写入 userdata 后，在扩容前完整读回并校验 3395 MiB 根镜像。恢复个人资料、账户登录、SSH、蓝牙和网络配置，迁移清单中 5415 个文件摘要均匹配。确认禁止自动刷写 boot 的配置生效。临时引导通过验收后才写入本机专用 boot，完整读回 64 MiB 并逐字节比较。正常重启后重新检查根 UUID、内核和模块、boot、TWRP、两端 GPT 及救援卡状态。详见[实机记录](bring-up.md#v031-internal-boot)。
 
+## 开发版启动恢复
+
+移动数据恢复需要新版 `clover-lte` 和 [OpenRC 启动入口](../kernel/mobile-start.sh)。新镜像安装在 `/etc/local.d/clover-mobile.start`，旧系统仅替换组件不会安装此文件。启用 local 服务后，首次主动连接或断开时写入 root 专用的 `/var/lib/clover/mobile`，只记录模式和两项连接偏好。保留主目录重刷不迁移该系统状态，重刷后首次连接需重新确认。回退到不记录开关的旧版前先关闭移动数据，避免再次升级时沿用过期状态。
+
+使用自动解锁的语音服务需要新版 UI 和迁移工具。回退到旧 UI 前，先在新版切回手动解锁并保存。完整快照包含自动解锁材料，按[语音说明](voice.md)保护。
+
 ## v0.7.0 构建与安装
 
 [正式版 v0.7.0](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.7.0) 对应提交 `de1025c`。[ARM64 组件 52913814631](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52913814631) 通过 51 项常规测试，跳过 5 项需单独环境的测试。[桌面镜像 52914134340](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/52914134340) 复用 IPA2 52770341771-1，在 Actions 验证两套引导与 ext4 的 UUID 和文件完整性。公开的七个附件均已核对 GitHub SHA-256。组件包大小为 8,160,488 字节。

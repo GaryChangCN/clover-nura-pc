@@ -1,4 +1,4 @@
-//! LTE session controller for the eight-inch clover LTE. No automatic dialing.
+//! LTE session controller for the eight-inch clover LTE. Only restore a previously confirmed, non-roaming session.
 mod ims;
 mod qmi;
 mod qrtr;
@@ -96,7 +96,7 @@ fn parse_apn(text: &str) -> Result<String> {
     }
     Ok(apn.to_owned())
 }
-fn prepare() -> Result<String> {
+fn bring_online() -> Result<()> {
     check_device()?;
     if !modem("--uim-get-card-status")?.contains("Card state: 'present'") {
         return Err("未检测到 SIM 卡".into());
@@ -104,6 +104,10 @@ fn prepare() -> Result<String> {
     if !modem("--dms-get-operating-mode")?.contains("Mode: 'online'") {
         modem("--dms-set-operating-mode=online")?;
     }
+    Ok(())
+}
+fn prepare() -> Result<String> {
+    bring_online()?;
     for attempt in 1..=20 {
         if registered(&modem("--nas-get-serving-system")?)? {
             break;
@@ -432,6 +436,119 @@ fn start(options: &[String]) -> Result<()> {
     }
     Err("连接超时".into())
 }
+const PREFS: &str = "/var/lib/clover/mobile";
+fn policy(args: &[String]) -> Result<String> {
+    if args == ["--sms-only"] {
+        return Ok("sms".into());
+    }
+    if !args
+        .iter()
+        .all(|s| matches!(s.as_str(), "--prefer-lte" | "--unmetered"))
+    {
+        return Err("invalid mobile policy".into());
+    }
+    Ok(format!(
+        "data {} {}",
+        u8::from(args.iter().any(|s| s == "--prefer-lte")),
+        u8::from(args.iter().any(|s| s == "--unmetered"))
+    ))
+}
+fn decode_policy(value: &str) -> Option<Vec<String>> {
+    if value == "sms" {
+        return Some(vec!["--sms-only".into()]);
+    }
+    let ["data", prefer @ ("0" | "1"), free @ ("0" | "1")] =
+        value.split(' ').collect::<Vec<_>>()[..]
+    else {
+        return None;
+    };
+    let mut args = vec![];
+    if prefer == "1" {
+        args.push("--prefer-lte".into())
+    }
+    if free == "1" {
+        args.push("--unmetered".into())
+    }
+    Some(args)
+}
+fn remember(value: &str) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = Path::new(PREFS);
+    let dir = file.parent().unwrap();
+    fs::create_dir_all(dir)?;
+    let temp = file.with_extension("new");
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&temp)?;
+    out.write_all(value.as_bytes())?;
+    out.sync_all()?;
+    fs::rename(temp, file)?;
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+fn requested() -> Option<Vec<String>> {
+    let meta = fs::symlink_metadata(PREFS).ok()?;
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o077 != 0 || meta.len() > 32 {
+        return None;
+    }
+    decode_policy(&fs::read_to_string(PREFS).ok()?)
+}
+fn restore() -> Result<()> {
+    let Some(args) = requested() else {
+        return Ok(());
+    };
+    // Wait outside the command lock. Recheck the preference under the lock
+    // so a manual disconnect during startup wins over delayed registration.
+    let until = std::time::Instant::now() + Duration::from_secs(75);
+    let mut online = false;
+    while std::time::Instant::now() < until {
+        if requested().as_ref() != Some(&args) || session_pid().is_some() {
+            return Ok(());
+        }
+        if !online && check_device().is_ok() && nm(&["-t", "-f", "RUNNING", "general"]).is_ok() {
+            let _guard = lock("/run/clover-lte.lock")?;
+            if requested().as_ref() != Some(&args) || session_pid().is_some() {
+                return Ok(());
+            }
+            // After warm reboot the modem can remain in DMS shutting-down
+            // until brought online, just like a manual connect.
+            online = bring_online().is_ok();
+        }
+        if online
+            && modem("--nas-get-serving-system").is_ok_and(|s| registered(&s).unwrap_or(false))
+        {
+            let _guard = lock("/run/clover-lte.lock")?;
+            if requested().as_ref() == Some(&args) && session_pid().is_none() {
+                return start(&args);
+            }
+            return Ok(());
+        }
+        sleep(Duration::from_secs(1));
+    }
+    Err("未就绪或不在本地网络，跳过自动连接".into())
+}
+#[test]
+fn startup_policy() {
+    for value in ["sms", "data 0 0", "data 0 1", "data 1 0", "data 1 1"] {
+        assert_eq!(policy(&decode_policy(value).unwrap()).unwrap(), value);
+    }
+    for bad in [
+        "off",
+        "",
+        "data",
+        "data 0 2",
+        "data 1 0 --sms-only",
+        "sms --prefer-lte",
+        "data 0 1\n",
+    ] {
+        assert!(decode_policy(bad).is_none())
+    }
+}
 fn main() -> Result<()> {
     env::set_var("PATH", "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin");
     env::set_var("LC_ALL", "C");
@@ -473,6 +590,9 @@ fn main() -> Result<()> {
     if unsafe { libc::geteuid() } != 0 {
         return Err("Use sudo".into());
     }
+    if arg == "restore" {
+        return restore();
+    }
     if arg == "session" {
         return session(&options);
     }
@@ -493,7 +613,11 @@ fn main() -> Result<()> {
         arg.as_str()
     };
     match (op, pid) {
-        ("on", None) => start(&options),
+        ("on", None) => {
+            let value = policy(&options)?;
+            start(&options)?;
+            remember(&value)
+        }
         ("off", Some(pid)) => {
             if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
                 return Err(std::io::Error::last_os_error().into());
@@ -501,6 +625,7 @@ fn main() -> Result<()> {
             for _ in 0..80 {
                 if session_pid() != Some(pid) {
                     let _ = fs::remove_file(PID);
+                    remember("off")?;
                     println!("移动数据已断开");
                     return Ok(());
                 }
@@ -508,7 +633,7 @@ fn main() -> Result<()> {
             }
             Err("断开超时".into())
         }
-        ("off", None) if !active()? && !ims_active() => Ok(()),
+        ("off", None) if !active()? && !ims_active() => remember("off"),
         ("on", Some(_))
             if options == ["--sms-only"]
                 && ims_active()

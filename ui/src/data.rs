@@ -159,7 +159,20 @@ fn validate(base: &Path) -> Result<()> {
             "legacy plaintext credentials",
         )?;
         if v[id]["persistent"] == true {
-            dirs.insert(if v[id]["vault"] == true {
+            dirs.insert(if v[id]["vault"] == true && v[id]["auto"] == true {
+                let file = path_at(&home, ".local/state/clover-voice/unlock")?;
+                let m = file.metadata()?;
+                check(
+                    m.is_file()
+                        && m.uid() == 10000
+                        && m.nlink() == 1
+                        && m.mode() & 0o077 == 0
+                        && m.len() == 64
+                        && fs::read(file)?.iter().all(u8::is_ascii_hexdigit),
+                    "invalid voice unlock file",
+                )?;
+                ".local/share/clover/voice-auto-keyring/keyrings"
+            } else if v[id]["vault"] == true {
                 ".local/share/clover/voice-keyring/keyrings"
             } else {
                 ".local/share/keyrings"
@@ -380,6 +393,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     #[test]
     fn refuses_live_or_ambiguous_users() {
         assert!(root(Path::new("/")).is_err());
@@ -410,6 +424,31 @@ mod tests {
             dest.join(SHADOW),
             "daemon:!:1:0:99999:7:::\nuser:!:1:0:99999:7:::\n",
         )?;
+        let home = source.join(HOME);
+        let cfg = home.join(".config/clover/voice.json");
+        let key = home.join(".local/state/clover-voice/unlock");
+        let ring = home.join(".local/share/clover/voice-auto-keyring/keyrings/login.keyring");
+        for (p, data) in [
+            (
+                &cfg,
+                r#"{"xfyun":{"record":"fixture","persistent":true,"vault":true,"auto":true}}"#,
+            ),
+            (&ring, "synthetic vault"),
+            (&key, &"a".repeat(64)),
+        ] {
+            let dir = p.parent().unwrap();
+            fs::create_dir_all(dir)?;
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+            fs::write(p, data)?;
+            fs::set_permissions(p, fs::Permissions::from_mode(0o600))?;
+            for owner in [dir, p.as_path()] {
+                std::os::unix::fs::chown(owner, Some(10000), Some(10000))?;
+            }
+        }
+        validate(&source)?;
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o644))?;
+        assert!(validate(&source).is_err());
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600))?;
         fs::write(source.join(HOME).join("document"), "old data")?;
         std::os::unix::fs::symlink("document", source.join(HOME).join("link"))?;
         seal(&dest)?;
@@ -427,6 +466,7 @@ mod tests {
         );
         assert!(fs::read_to_string(dest.join(SHADOW))?.starts_with("daemon:!"));
         assert_eq!(identity(&dest)?, identity(&source)?);
+        validate(&dest)?;
         assert!(restore(&snapshot, &dest, None).is_err());
         fs::write(snapshot.join("data/account"), "damaged")?;
         assert!(verify(&snapshot).is_err());

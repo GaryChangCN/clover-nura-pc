@@ -32,6 +32,7 @@
 !/kernel/
 !/kernel/config-sdm660
 !/kernel/msft-vendor-unlock.patch
+!/kernel/usb-check.rs
 !/kernel/*.sh
 !/kernel/*.py
 !/kernel/clover-lte.desktop
