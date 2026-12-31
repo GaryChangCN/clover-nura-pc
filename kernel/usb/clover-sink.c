@@ -23,10 +23,6 @@
 #define CC_STABLE	BIT(4)
 #define CC_REVERSE	BIT(1)
 #define CC_ATTACHED	BIT(0)
-#define CC_CONTROL	0x1368
-#define CC_ROLE		GENMASK(2, 0)
-#define CC_UFP		BIT(2)
-#define CC_DISABLE	BIT(0)
 #define USBIN_ICL	0x1370
 #define OTG_CMD		0x1140
 #define OTG_CFG		0x1153

@@ -61,6 +61,8 @@ struct clover_port {
 	struct mutex lock;
 	int cc_irq;
 	bool enabled, stopped, suspended, fault, host, borrowed, boosting;
+	bool shared, trying_sink, allow_passive;
+	unsigned long cc_deadline;
 	unsigned long settle;
 	unsigned int saved_limit, saved_eng;
 };
@@ -205,6 +207,33 @@ static void device_mode(struct clover_port *p)
 	}
 }
 
+/*
+ * A powered dual-role hub can initially present Rd just like an unpowered
+ * mouse. Give it a clean detach and a chance to source before borrowing
+ * USBIN. TCPM handles Rp normally and disarms this work through
+ * clover_boost_enable(false). Only a fresh, debounced Rd after returning
+ * to DRP may go through the normal current-limited startup sequence.
+ */
+static int prefer_sink(struct clover_port *p)
+{
+	int ret;
+
+	ret = regmap_update_bits(p->map, CC_CONTROL, CC_ROLE, CC_DISABLE);
+	if (ret)
+		return ret;
+	msleep(40);
+	ret = regmap_update_bits(p->map, CC_CONTROL, CC_ROLE, CC_UFP);
+	if (ret) {
+		regmap_update_bits(p->map, CC_CONTROL, CC_ROLE, 0);
+		return ret;
+	}
+	p->trying_sink = true;
+	p->cc_deadline = jiffies + msecs_to_jiffies(1000);
+	mod_delayed_work(system_percpu_wq, &p->work, msecs_to_jiffies(1000));
+	dev_info(p->dev, "checking for powered dock before passive OTG\n");
+	return 0;
+}
+
 static void evaluate(struct work_struct *work)
 {
 	struct clover_port *p = container_of(to_delayed_work(work), struct clover_port, work);
@@ -223,6 +252,23 @@ static void evaluate(struct work_struct *work)
 		p->fault = false;
 	if ((s.cc & (VBUS_ERROR | VCONN_ERROR)) || (s.fault & OTG_FAULT))
 		p->fault = true;
+	if (p->trying_sink) {
+		unsigned long now = jiffies;
+
+		/* CC interrupts may advance the timer. Never shorten the Rd window. */
+		if (time_before(now, p->cc_deadline)) {
+			mod_delayed_work(system_percpu_wq, &p->work, p->cc_deadline - now);
+			goto out;
+		}
+		ret = regmap_update_bits(p->map, CC_CONTROL, CC_ROLE, 0);
+		if (ret)
+			goto fail;
+		p->trying_sink = false;
+		p->allow_passive = !p->fault && !(s.cc & VBUS) && !(s.input & PLUGIN);
+		p->cc_deadline = jiffies + msecs_to_jiffies(1500);
+		mod_delayed_work(system_percpu_wq, &p->work, msecs_to_jiffies(250));
+		goto out;
+	}
 	if (!downstream(&s) || p->fault || !source) {
 		device_mode(p);
 		goto out;
@@ -248,12 +294,20 @@ static void evaluate(struct work_struct *work)
 	}
 	if (!can_start(&s))
 		goto out;
+	if (p->shared && (!p->allow_passive || time_after_eq(jiffies, p->cc_deadline))) {
+		p->allow_passive = false;
+		ret = prefer_sink(p);
+		if (ret)
+			goto fail;
+		goto out;
+	}
 	usleep_range(12000, 14000);
 	ret = sample_port(p, &s);
 	if (ret)
 		goto fail;
 	if (!can_start(&s))
 		goto out;
+	p->allow_passive = false;
 	ret = start_power(p);
 	if (ret)
 		goto fail;
@@ -266,6 +320,11 @@ static void evaluate(struct work_struct *work)
 	dev_info(p->dev, "host role requested, boost limit 500 mA\n");
 	goto out;
 fail:
+	if (p->trying_sink) {
+		regmap_update_bits(p->map, CC_CONTROL, CC_ROLE, 0);
+		p->trying_sink = false;
+	}
+	p->allow_passive = false;
 	p->fault = true;
 	device_mode(p);
 	dev_err_ratelimited(p->dev, "port error %d, detach before retry\n", ret);
@@ -323,6 +382,10 @@ int clover_boost_enable(struct clover_port *p, bool enable)
 		return 0;
 	mutex_lock(&p->lock);
 	p->enabled = enable && !p->stopped;
+	if (!p->enabled) {
+		p->trying_sink = false;
+		p->allow_passive = false;
+	}
 	if (p->enabled)
 		mod_delayed_work(system_percpu_wq, &p->work, 0);
 	else if (p->borrowed || p->host) {
@@ -358,6 +421,7 @@ int clover_boost_create(struct platform_device *pdev, bool shared, struct clover
 	if (!p)
 		return -ENOMEM;
 	p->dev = dev;
+	p->shared = shared;
 	p->map = dev_get_regmap(dev->parent, NULL);
 	if (!p->map)
 		return -ENODEV;

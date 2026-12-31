@@ -2,6 +2,11 @@
 #ifndef CLOVER_BOOST_H
 #define CLOVER_BOOST_H
 
+#define CC_CONTROL 0x1368
+#define CC_ROLE GENMASK(2, 0)
+#define CC_UFP BIT(2)
+#define CC_DISABLE BIT(0)
+
 struct clover_port;
 struct platform_device;
 bool clover_source_allowed(void);
