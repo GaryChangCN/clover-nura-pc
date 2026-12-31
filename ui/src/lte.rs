@@ -278,6 +278,21 @@ fn lock(file: &str) -> Result<fs::File> {
     }
     Ok(f)
 }
+fn is_session(cmdline: &[u8], exe: &Path) -> bool {
+    let mut args = cmdline.split(|b| *b == 0);
+    if args.next() != Some(EXE.as_bytes()) || args.next() != Some(b"session".as_slice()) {
+        return false;
+    }
+    // argv[0] is the launcher, but /proc/PID/exe resolves both symlinks.
+    // The running session can outlive a slot switch or a binary replacement.
+    let Some(path) = exe.to_str() else {
+        return false;
+    };
+    matches!(
+        path.strip_suffix(" (deleted)").unwrap_or(path),
+        EXE | "/usr/local/lib/clover/slot-a/clover-lte" | "/usr/local/lib/clover/slot-b/clover-lte"
+    )
+}
 fn session_pid() -> Option<i32> {
     let pid = fs::read_to_string(PID).ok()?.trim().parse::<i32>().ok()?;
     if pid < 2 {
@@ -288,16 +303,8 @@ fn session_pid() -> Option<i32> {
         return None;
     }
     let bytes = fs::read(format!("{path}/cmdline")).ok()?;
-    let args = bytes.split(|b| *b == 0).collect::<Vec<_>>();
     let exe = fs::read_link(format!("{path}/exe")).ok()?;
-    if args.first() == Some(&EXE.as_bytes())
-        && args.get(1).copied() == Some(b"session")
-        && (exe == Path::new(EXE) || exe == Path::new("/usr/local/sbin/clover-lte (deleted)"))
-    {
-        Some(pid)
-    } else {
-        None
-    }
+    is_session(&bytes, &exe).then_some(pid)
 }
 fn start(options: &[String]) -> Result<()> {
     check_device()?;
@@ -416,6 +423,32 @@ fn main() -> Result<()> {
         }
         _ => Err("连接状态不匹配，未更改现有连接".into()),
     }
+}
+#[test]
+fn session_across_updates() {
+    let args = b"/usr/local/sbin/clover-lte\0session\0--prefer-lte\0";
+    for path in [
+        EXE,
+        "/usr/local/lib/clover/slot-a/clover-lte",
+        "/usr/local/lib/clover/slot-b/clover-lte",
+    ] {
+        assert!(is_session(args, Path::new(path)));
+        assert!(is_session(args, Path::new(&format!("{path} (deleted)"))));
+    }
+    for path in [
+        "/tmp/clover-lte",
+        "/usr/local/lib/clover/slot-c/clover-lte",
+        "/usr/local/lib/clover/slot-a/clover-lte.old",
+        "/usr/local/lib/clover/slot-b/clover-lte (deleted) (deleted)",
+    ] {
+        assert!(!is_session(args, Path::new(path)));
+    }
+    assert!(!is_session(b"/tmp/clover-lte\0session\0", Path::new(EXE)));
+    assert!(!is_session(
+        b"/usr/local/sbin/clover-lte\0on\0",
+        Path::new(EXE)
+    ));
+    assert!(!is_session(b"", Path::new(EXE)));
 }
 #[test]
 fn carrier_policy() {

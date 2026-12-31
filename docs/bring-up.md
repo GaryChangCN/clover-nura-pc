@@ -503,3 +503,9 @@ On the 8-inch LTE tablet running the v0.6.0 development build, the installed upd
 Installed htop separately with apk after checking backups and the boot-deploy guard. Boot and recovery hashes were unchanged. Keyboard and voice preferences and authorized keys matched before and after the component switch. The active voice provider passed offline keyring readback before and after. No audio was submitted.
 
 The existing sshd listened on both wildcard addresses. A pinned public-key session reached its non-USB address through a local connection on the tablet. This check did not traverse an external Wi-Fi access point or carrier ingress. No saved Wi-Fi network was in range. Component updates keep site-specific authentication settings.
+
+### LTE session control after the slot switch
+
+After rebooting into v0.6.1, the tablet could dial and access HTTPS but the stock helper rejected disconnect. The process command line used the stable launcher path while Linux reported the resolved slot B executable. The fix recognizes the original installation and both slot paths, including replaced executables. It still requires a root-owned process with the expected launcher and session argument.
+
+Three tests passed on the ARM64 tablet. A staged controller signaled the old session to shut down cleanly before replacing the active helper. The locally built fix passed the Settings backend's off/on sequence, repeated off and on requests, and two toggle commands. Disconnect removed the interface, profile and PID file. Reconnecting created one session and HTTPS bound to clover4g returned 200. The graphical authentication dialog was not tested. The tablet was left connected. This fix is separate from the published v0.6.1 package.
