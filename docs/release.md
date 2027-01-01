@@ -279,6 +279,8 @@ v0.6.1 出厂软件包清单和 IPA2 配置与本版相同。组件更新可直�
 
 ## v0.8.3 构建与安装
 
+[正式版](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.8.3) · [镜像工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53136539748) · [样机升级与唤醒复测](bring-up.md#v083-on-internal-storage)
+
 本版配套 IPA2 内核按芯片校准值控制大小核频率和电压，启用 CPU 温控，并在音频 DSP 暂时拒绝主时钟请求时有限重试。[调频实测](bring-up.md#sdm660-cpu-frequency-scaling)记录了测量方法、温度和唤醒结果。
 
 | 工作流输入 | 本版构建 | 复现选项 |
