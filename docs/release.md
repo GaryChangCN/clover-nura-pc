@@ -82,7 +82,7 @@ UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码
 
 公开仓库使用三套手动工作流，无需添加个人访问令牌。要复现 v0.3.1 的硬件功能，在 IPA2 工作流中关闭 `trees_only`，开启 `test_speakers`、`test_camera_bus` 和 `test_camera_sensors`。Rust 与 IPA2 可分别运行，两者成功后再组装桌面镜像。旧版记录中的运行号不能用于本仓库。
 
-构建带 [SDM660 动态调频](bring-up.md#sdm660-cpu-frequency-scaling) 的开发版时，在 v0.8.2 的 IPA2 选项基础上再开启 `test_cpufreq`。必须用这次构建的 ABI 生成配套 USB 模块。临时引导时核对两个 CPUFreq 策略、温控设备、声卡和休眠恢复。复现 v0.8.2 时保持此选项关闭。
+复现 [v0.8.3](#v083-构建与安装) 时，在 v0.8.2 的 IPA2 选项基础上再开启 `test_cpufreq`。必须用这次构建的 ABI 生成配套 USB 模块。临时引导时核对两个 CPUFreq 策略、温控设备、声卡和休眠恢复。复现 v0.8.2 时保持此选项关闭。
 
 1. 整理一批功能，更新 [CHANGELOG](../CHANGELOG.md)。记录上一次已验证的环境，未验证项单列。推送不会触发系统或桌面构建。项目官网由 GitHub Pages 从 main 分支的 docs 目录自动发布。
 2. 需要 LTE 时，优先复用同仓库、主分支、人工触发且成功的 [IPA2 工作流](https://github.com/GaryChangCN/clover-nura-pc/actions/workflows/ipa2.yml) 产物。产物过期或修改内核时，先重新运行该工作流。记录 `RUN_ID-ATTEMPT`，例如运行号 12345 的第二次尝试写作 `12345-2`。
@@ -276,6 +276,20 @@ v0.6.1 出厂软件包清单和 IPA2 配置与本版相同。组件更新可直�
 - 设备支持基于 [Nura 设备包](https://gitlab.nura.eco/nura/pmaports/-/tree/main/device/testing/device-xiaomi-clover) 和 [SDM660 社区内核](https://github.com/sdm660-mainline/linux)，构建使用 [pmbootstrap](https://docs.nura.eco/pmbootstrap/main/)。[相机驱动](../kernel/camera/README.md) 和设备树片段保留各文件的 GPL 声明。
 - [Alacritty 补丁](../ui/alacritty.patch) 和 [FFmpeg 补丁](../scripts/ffmpeg-venus.patch) 涉及上游代码，保留原项目的许可要求。设备固件不在本项目 MIT 授权范围内。
 - [雾凇拼音](https://github.com/iDvel/rime-ice/tree/1b6b7d8f02889df9a7fb17e6597bcb4b3835c8f9) 按 GPL-3.0 提供。镜像保留词库来源和许可证。[Noto Sans SC](https://github.com/google/fonts/tree/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc) 使用 SIL OFL，随镜像安装许可文本。
+
+## v0.8.3 构建与安装
+
+本版配套 IPA2 内核按芯片校准值控制大小核频率和电压，启用 CPU 温控，并在音频 DSP 暂时拒绝主时钟请求时有限重试。[调频实测](bring-up.md#sdm660-cpu-frequency-scaling)记录了测量方法、温度和唤醒结果。
+
+| 工作流输入 | 本版构建 | 复现选项 |
+| --- | --- | --- |
+| `ui_run` | [53136208706-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53136208706) | 默认功能 |
+| `ipa_run` | [53009279942-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53009279942) | 开启 `test_cpufreq`、`test_usb`、`test_speakers`、`test_camera_bus`、`test_camera_sensors`，关闭 `test_voice` 和 `trees_only` |
+| `usb_port_run` | [53012342768-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53012342768) | `usb_abi_run` 指向上行内核，桌面工作流的 `usb_tree_run` 留空 |
+
+产物过期后按上表重新构建并填写新的运行编号。公开附件中的 `build.txt` 记录镜像源码提交和各项输入摘要。完整系统请按[安装与验收](#安装与验收)使用同批次镜像。
+
+「设置 → 关于与更新」安装七个桌面组件。要获得内核调频、音频时钟修复和桌面会话恢复，还需要相应内核、设备树、模块、`clover-session` 及会话启动文件。维护包中的 `boot-ipa2.img` 指向新镜像的根分区，**不能直接写入现有系统**。桌面组件回退只切换程序目录，内核和会话文件需要各自的备份。
 
 ## v0.8.2 构建与安装
 
