@@ -135,7 +135,7 @@ chown 10000:10000 "$root/home/user/.local" "$root/home/user/.local/share"
 test -x "$root/usr/bin/notify-send"
 install -Dm755 scripts/firefox.sh "$root/usr/local/bin/clover-firefox"
 codec=/usr/local/lib/clover/firefox/libavcodec.so.63
-chroot "$root" /sbin/apk info -e ffmpeg-libavcodec=9.1-r1 ffmpeg-libavutil=9.1-r1 ffmpeg-libswresample=9.1-r1
+chroot "$root" /sbin/apk info -e ffmpeg-libavcodec=9.1-r2 ffmpeg-libavutil=9.1-r2 ffmpeg-libswresample=9.1-r2
 install -Dm755 "$3/venus/libavcodec.so.63" "$root$codec"
 cmp "$3/venus/libavcodec.so.63" "$root$codec"
 chroot "$root" /usr/bin/ldd "$codec"
