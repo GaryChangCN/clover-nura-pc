@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+import zlib
 
 SOURCE = "36d4d5d5474c8c87fae54d06e3bfd12f0841d032"
 BASE = Path("/var/lib/clover-ipa2")
@@ -66,10 +67,14 @@ def unpack(archive, sha, tag, *, ram_only=False):
                   and ".." not in Path(f.name).parts, "Unexpected module entry")
         archive.extractall(filter="data")
     subprocess.run(["depmod", "-b", str(Path.cwd()), rel], check=True)
+    verify_modules(rel)
+    return rel
+
+
+def verify_modules(rel):
     for module in ["ipa", "rmnet", "qcom_q6v5_mss", "msm", "ath10k_snoc", "edt-ft5x06", "panel-novatek-nt51021"]:
         info = output("modinfo", "-b", str(Path.cwd()), "-k", rel, "-F", "vermagic", module)
         check(info.split()[0] == rel, "Module ABI mismatch " + module)
-    return rel
 
 
 # Keep boot-deploy (which can flash storage on this device) out of the process.
@@ -115,8 +120,9 @@ def initramfs(rel):
         check(any(p.startswith(prefix) and "/" + module + ".ko" in p for p in files), "Missing " + module)
 
 
-def build_boot(uuid):
-    template = BOOT.read_bytes()
+def build_boot(uuid, template=None):
+    if template is None:
+        template = BOOT.read_bytes()
     cmd = template[64:576].split(b"\0")[0].decode()
     check(f"pmos_root_uuid={uuid}" in cmd.split(), "Template UUID mismatch")
     kernel = Path("Image.gz").read_bytes() + Path("clover.dtb").read_bytes()
@@ -239,14 +245,24 @@ def ram_trial(archive, sha, tag, baseline, *tree_args):
     check(sum(p.stat().st_size for p in modules.rglob("*") if p.is_file()) < 48 * 1024**2,
           "Too many modules for trial tmpfs")
 
+    repack(baseline.read_bytes(), installed, rel, True)
+    build_boot(uuids[0])
+    print("RAM-only module tree", rel)
+    print("Temporary boot.img:", digest(Path("boot.img")))
+
+
+def repack(data, installed, rel, trial):
+    modules = Path("lib/modules") / rel
     zstd = ctypes.CDLL("libzstd.so.1")
     zstd.ZSTD_decompress.restype = zstd.ZSTD_compress.restype = ctypes.c_size_t
     buf = ctypes.create_string_buffer(96 * 1024**2)
-    data = baseline.read_bytes()
     size = zstd.ZSTD_decompress(buf, len(buf), data, len(data))
     check(0 < size <= len(buf), "Invalid baseline ramdisk")
     rd = Path("ramdisk")
     rd.mkdir()
+    members = subprocess.check_output(["cpio", "-it"], input=buf[:size]).decode().splitlines()
+    check(all(not Path(p).is_absolute() and ".." not in Path(p).parts for p in members),
+          "Invalid initramfs path")
     subprocess.run(["cpio", "-id"], input=buf[:size], cwd=rd, check=True)
     old = rd / "usr/lib/modules" / installed
     check(old.is_dir() and "run_hooks /hooks-cleanup" in (rd/"init_2nd.sh").read_text(), "Wrong baseline")
@@ -260,12 +276,13 @@ def ram_trial(archive, sha, tag, baseline, *tree_args):
     subprocess.run(["depmod", "-b", str(rd.resolve()), rel], check=True)
     check((old.parent / rel / "modules.dep").stat().st_size > 0,
           "Missing early module index")
-    (rd/"trial").mkdir(mode=0o755)
-    (rd/"trial-mount").mkdir(mode=0o755)
-    modules.rename(rd/"trial"/rel)
-    hook = rd/"hooks-cleanup/80-clover-modules.sh"
-    hook.write_text(RAM_HOOK)
-    hook.chmod(0o755)
+    if trial:
+        (rd/"trial").mkdir(mode=0o755)
+        (rd/"trial-mount").mkdir(mode=0o755)
+        modules.rename(rd/"trial"/rel)
+        hook = rd/"hooks-cleanup/80-clover-modules.sh"
+        hook.write_text(RAM_HOOK)
+        hook.chmod(0o755)
     names = [str(p.relative_to(rd)) for p in sorted(rd.rglob("*"))]
     packed = subprocess.check_output(["cpio", "-o", "-H", "newc", "-R", "0:0", "-0"],
                                      input=("\0".join(names)+"\0").encode(), cwd=rd)
@@ -278,13 +295,63 @@ def ram_trial(archive, sha, tag, baseline, *tree_args):
           and buf[:len(packed)] == packed, "Ramdisk round trip failed")
     Path("boot").mkdir()
     Path("boot/initramfs").write_bytes(data)
-    build_boot(uuids[0])
-    print("RAM-only module tree", rel)
-    print("Temporary boot.img:", digest(Path("boot.img")))
+
+
+def ota(installed):
+    """Offline only. Read a partition copy, never a block device."""
+    rel = Path("release").read_text().strip()
+    for abi in (installed, rel):
+        check(re.fullmatch(r"[0-9.]+-clover-ipa2-[0-9]+-[0-9]+", abi), "Unexpected kernel ABI")
+    image = Path("before.img")
+    check(image.is_file() and image.stat().st_size == 64*1024**2, "Need a boot copy")
+    old = image.read_bytes()
+    k, _, size, _, second, _, _, page, version = struct.unpack_from("<9I", old, 8)
+    check(old[:8] == b"ANDROID!" and (page, second, version) == (4096, 0, 0), "Boot format")
+    start = page + ((k + page-1)//page)*page
+    check(k and size and start+size <= len(old), "Missing boot payload")
+    for compressed, expected in [(old[page:page+k], installed), (Path("Image.gz").read_bytes(), rel)]:
+        stream = zlib.decompressobj(wbits=31)
+        raw = stream.decompress(compressed, 96*1024**2)
+        check(stream.eof and f"Linux version {expected} ".encode() in raw, "Kernel ABI mismatch")
+        del raw
+    cmd = old[64:576].split(b"\0")[0].decode()
+    uuids = [v.split("=")[1] for v in cmd.split() if v.startswith("pmos_root_uuid=")]
+    check(len(uuids) == 1 and re.fullmatch("[a-f0-9-]{36}", uuids[0]), "Missing UUID")
+    check(f"pmos_root_uuid={uuids[0]}" in Path("/proc/cmdline").read_text().split(), "Root mismatch")
+    pd = Path("lib/modules") / rel / "extra/clover-pd.ko"
+    check(output("modinfo", "-F", "vermagic", str(pd)).split()[0] == rel and
+          not output("modinfo", "-F", "alias", str(pd)) and
+          "source:bool" in output("modinfo", "-F", "parmtype", str(pd)).splitlines(), "Wrong USB module")
+    check(output("fdtget", "clover.dtb", "/", "model") == "Xiaomi Mi Pad 4 LTE"
+          and output("fdtget", "clover.dtb", "/soc@0/usb@a800000", "dr_mode") == "otg", "Wrong DTB")
+    subprocess.run(["depmod", "-b", str(Path.cwd()), rel], check=True)
+    verify_modules(rel)
+    for path in [pd.parents[1], *pd.parents[1].rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    repack(old[start:start+size], installed, rel, False)
+    suffix = " modprobe.blacklist=hci_uart"
+    base = cmd.removesuffix(suffix)
+    check("modprobe.blacklist=" not in base, "Custom module policy")
+    build_boot(uuids[0], old[:64] + base.encode().ljust(512, b"\0"))
+    if base != cmd:
+        subprocess.run([sys.executable, "-I", "bt.py", "boot.img", "local.img"], check=True)
+        new = Path("local.img").read_bytes()
+    else:
+        new = Path("boot.img").read_bytes()
+    check(new[64:576] == old[64:576], "Boot arguments changed")
+    if installed == rel:
+        check(new[8:12] == old[8:12] and new[page:page+k] == old[page:page+k], "Reused kernel ABI")
+        new = old
+    with Path("after.img").open("xb") as dest:
+        dest.write(new.ljust(len(old), b"\0"))
+        dest.flush()
+        os.fsync(dest.fileno())
 
 
 def main():
     os.umask(0o077)
+    if sys.argv[1:2] == ["--ota"] and len(sys.argv) == 3:
+        return ota(sys.argv[2])
     if sys.argv[1:2] == ["--ram-trial"]:
         _, _, archive, sha, tag, baseline, *tree_args = sys.argv
         return ram_trial(Path(archive), sha, tag, Path(baseline), *tree_args)

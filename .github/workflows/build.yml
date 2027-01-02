@@ -84,6 +84,7 @@ jobs:
           name: cloverlte-components-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
             dist/cloverlte-system-v1.bin
+            dist/cloverlte-ota-v2.bin
             dist/build.txt
             dist/packages.txt
             dist/ipa2.config

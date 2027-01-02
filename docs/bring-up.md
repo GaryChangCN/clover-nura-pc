@@ -800,3 +800,24 @@ The tablet detected the [stable release](https://github.com/GaryChangCN/clover-n
 Following a normal reboot from eMMC, the running Dock, wallpaper and LTE programs came from the new slot. All seven component hashes and the session launch files matched. The update check reported v0.8.3 current and v0.8.2 available for rollback. The selected SSH, Firefox, voice configuration and keyring hashes matched the pre-install values. The two schedutil policies, the four idle limits and the watchdog were active.
 
 A 35-second RTC alarm woke the tablet from s2idle. The system reported one success and no failures. The screen came on and the desktop, audio and LTE processes retained their PIDs. After wake both Wi-Fi and 4G returned HTTPS 200. IMS was up, Bluetooth was powered and the local voice keyring check passed. The prior single ASoC routing warning was still present at startup. Both before and after sleep, silent speaker playback and microphone capture to /dev/null reached ALSA RUNNING. No listening, recording quality, new SMS or endurance test was performed for this release.
+
+## Clover OTA rehearsal
+
+Development build for v0.9.0 on the 8-inch LTE tablet running the installed v0.8.3 system. The production boot, recovery, partition table, user home and rescue card were left in place. No new kernel build or real boot switch was performed.
+
+- Compiled the updater and its test harness for ARM64 musl on the Mac. Tested on the tablet in a private tmpfs as a non-root account. A separate root-only, read-only preflight checked the eMMC root, model, UUID, boot and recovery devices, boot-deploy guard, battery and running IPA2 modules. The GTK app passed cross-target type checking with native probes skipped. It has not been linked or exercised through the settings window in this round.
+- Reused the v0.8.2 boot copy and v0.8.3 components, kernel, device tree, module tree, session and startup files. Included the development guard and boot helpers. The test archive was about 34 MiB, with 810 module and index records. It was a fixture, not a candidate for distribution. Compared the generated kernel, appended device tree and command line against the installed generation. Unpacked ramdisks had identical path sets, contents, modes and ownership, despite the compressed sizes differing.
+- The tablet fetched public v0.8.3 metadata. Direct release downloads intermittently timed out. The official GitHub asset API served a 64 KiB range, then the updater resumed into the same file and verified all 8,291,568 bytes against the release digest and local artifact. This network run took about six minutes. Tested the later pause/percentage implementation separately with a pipe, without a second network transfer.
+- Exercised low battery, malformed and duplicate records, mismatched digests, verification of the seven ARM64 programs, download pause through a pipe, service replacement and a failure injected after writing a regular file representing boot. Verified restoration of the old boot and services, retention of private test files, and no writes to the simulated recovery. Tested a v1 bootstrap followed by the same-tag system upgrade. With the same kernel ABI, the boot file modification time stayed unchanged across install and rollback.
+- Simulated the next boot with fixture processes and a different boot ID. A matching kernel and desktop cleared the journal. The wrong running kernel and interrupted activation restored the prior generation. A damaged backup failed validation. This does not exercise bootloader behavior, physical power loss, the real OpenRC startup sequence or recovery before userspace.
+
+### Screen-off inhibitor costs
+
+The original distribution configuration polled two plugins every six seconds. The new Rust check reads the apk database lock identity and SSH session titles in one process. Both implementations allowed idle sleep for a non-interactive management connection and blocked it for an interactive PTY. The new check was installed with the prior guard and configuration saved privately under `/var/backups/clover-ota090.*/` on the tablet and the distribution service restarted. Verified the actual elogind sleep inhibitor appeared while the terminal was open and disappeared after disconnect. Lock matching was tested with simulated data, without taking the live package database lock.
+
+| 65-second samples with backlight at zero | Original | Combined check |
+| --- | --- | --- |
+| Inhibitor and waited-for children, CPU seconds | 0.82, 0.85 | 0.16, 0.16 |
+| System-wide process creations | 272, 175 | 87, 15 |
+
+CPU seconds use the sum of the four CPU counters in the service's proc stat entry at 100 ticks per second. System-wide process counts include unrelated activity and setup traffic. USB power remained connected and the battery was full. This is a reduction in the service's CPU cost. Battery life, long-idle energy and deep suspend were not measured. The kernel still exposed only s2idle.

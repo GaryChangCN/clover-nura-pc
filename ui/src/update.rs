@@ -1,5 +1,5 @@
-//! Clover user-space system releases. Both slots live under /usr/local,
-//! never on boot, recovery, or the user's home. No archive paths or scripts.
+//! Clover updater. Keep desktop-only consent separate from a system transaction.
+mod ota;
 use ring::digest::{digest, SHA256};
 use serde_json::Value;
 use std::{
@@ -41,6 +41,8 @@ struct Asset {
     tag: String,
     sha: String,
     size: usize,
+    full: bool,
+    id: Option<u64>,
 }
 fn release(bytes: &[u8]) -> Result<Asset> {
     let data: Value = serde_json::from_slice(bytes)?;
@@ -49,15 +51,16 @@ fn release(bytes: &[u8]) -> Result<Asset> {
     }
     let tag = data["tag_name"].as_str().ok_or("tag")?.to_owned();
     version(&tag)?;
-    let mut assets = data["assets"]
-        .as_array()
-        .ok_or("assets")?
-        .iter()
-        .filter(|a| a["name"] == ASSET);
+    let list = data["assets"].as_array().ok_or("assets")?;
+    let full = list.iter().any(|a| a["name"] == ota::NAME);
+    let name = if full { ota::NAME } else { ASSET };
+    let mut assets = list.iter().filter(|a| a["name"] == name);
     let mut out = Asset {
         tag,
         sha: String::new(),
         size: 0,
+        full,
+        id: None,
     };
     if let Some(a) = assets.next() {
         let sha = a["digest"]
@@ -73,6 +76,7 @@ fn release(bytes: &[u8]) -> Result<Asset> {
         {
             return Err("invalid release".into());
         }
+        out.id = a["id"].as_u64();
         out.sha = sha.into();
         out.size = size;
     }
@@ -94,7 +98,12 @@ fn get(url: &str, limit: usize) -> Result<Vec<u8>> {
             "--connect-timeout",
             "12",
             "--max-time",
-            "180",
+            "30",
+            "--retry",
+            "2",
+            "--retry-all-errors",
+            "--retry-max-time",
+            "45",
             "--max-filesize",
             &limit.to_string(),
             "-A",
@@ -175,7 +184,14 @@ fn previous(root: &Path) -> Result<String> {
         return Err("slot".into());
     }
     let old = fs::read_to_string(dir.join("version"))?;
-    if version(old.trim())? >= version(&installed(root)?)? {
+    let current = installed(root)?;
+    if root.join("current/ota-from").try_exists()? {
+        if fs::read_to_string(root.join("current/ota-from"))? != old.trim()
+            || version(old.trim())? > version(&current)?
+        {
+            return Err("invalid prior slot".into());
+        }
+    } else if version(old.trim())? >= version(&current)? {
         return Err("not older".into());
     }
     Ok(old.trim().into())
@@ -264,8 +280,47 @@ fn admin(root: &Path, args: &[String]) -> Result<()> {
     if unsafe { libc::geteuid() } != 0 || !cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         return Err("permission".into());
     }
+    if env::var_os("CLOVER_OTA_INHIBITED").is_none()
+        && args.first().is_some_and(|op| {
+            matches!(
+                op.as_str(),
+                "install-system" | "rollback" | "test-candidate"
+            )
+        })
+    {
+        let status = Command::new("/usr/sbin/elogind-inhibit")
+            .env_clear()
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+            .env("CLOVER_OTA_INHIBITED", "1")
+            .args([
+                "--what=sleep:shutdown",
+                "--mode=block",
+                "--who=Clover",
+                "--why=System update",
+            ])
+            .arg(env::current_exe()?)
+            .args(args)
+            .status()?;
+        if !status.success() {
+            return Err("protected update".into());
+        }
+        return Ok(());
+    }
     let lock = fs::File::open(root)?;
     lock.try_lock()?;
+    if matches!(args, [op] if op == "recover") {
+        return ota::recover(root);
+    }
+    if root.join("ota-pending").try_exists()? {
+        return Err("reboot required".into());
+    }
+    // A root-staged Actions build can exercise the same transaction before
+    // publication. Never accept a candidate from the desktop or an arbitrary URL.
+    if let [op, sha] = args {
+        if op == "test-candidate" {
+            return ota::candidate(root, sha);
+        }
+    }
     if installed(root)? != VERSION
         || env::current_exe()?.canonicalize()?
             != root.join("current/clover-update").canonicalize()?
@@ -276,19 +331,37 @@ fn admin(root: &Path, args: &[String]) -> Result<()> {
         [op, tag] if op == "rollback" && previous(root)? == *tag => {
             let (_, other) = slots(root)?;
             verify(&root.join(other))?;
+            if root.join("current/ota-from").try_exists()? {
+                return ota::rollback(root);
+            }
             switch(root, other)
         }
-        [op, tag, sha] if op == "install" => {
+        [op, tag, sha] if op == "install" || op == "install-system" => {
             // Resolve and pin again after polkit, including the digest shown to the UI.
             let a = latest()?;
-            if a.size == 0 || a.tag != *tag || a.sha != *sha || version(tag)? <= version(VERSION)? {
+            if a.size == 0
+                || a.tag != *tag
+                || a.sha != *sha
+                || a.full != (op == "install-system")
+                || !available(root, &a)?
+            {
                 return Err("release changed".into());
             }
-            let url = format!("https://github.com/{REPO}/releases/download/{tag}/{ASSET}");
-            install(root, &a, &get(&url, a.size)?, verify)
+            let data = ota::download(root, &a)?;
+            let _ = writeln!(std::io::stdout(), "verified");
+            if a.full {
+                ota::upgrade(root, &a, &data)
+            } else {
+                install(root, &a, &data, verify)
+            }
         }
         _ => Err("invalid request".into()),
     }
+}
+fn available(root: &Path, a: &Asset) -> Result<bool> {
+    let v = version(&a.tag)?;
+    Ok(v > version(VERSION)?
+        || (a.full && a.tag == VERSION && !root.join("current/ota-abi").try_exists()?))
 }
 fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -297,16 +370,23 @@ fn run() -> Result<()> {
         [op] if op == "--verify" => {
             println!("{VERSION}");
         }
+        [op, path] if op == "pack-ota" => ota::pack(Path::new(path), VERSION)?,
         [op, path] if op == "pack" => pack(Path::new(path))?,
         [op] if op == "previous" => println!("{}", previous(root)?),
         [op] if op == "check" => {
             let a = latest()?;
-            if version(&a.tag)? <= version(VERSION)? {
+            if !available(root, &a)? {
                 println!("current {}", a.tag)
             } else if a.size == 0 {
                 println!("manual {}", a.tag)
             } else {
-                println!("ready {} {} {}", a.tag, a.sha, a.size)
+                println!(
+                    "{} {} {} {}",
+                    if a.full { "system" } else { "ready" },
+                    a.tag,
+                    a.sha,
+                    a.size
+                )
             }
         }
         _ => admin(root, &args)?,
@@ -337,6 +417,12 @@ mod tests {
         let item = json!({"state":"uploaded","name":ASSET,"digest":format!("sha256:{}","a".repeat(64)),"size":37});
         metadata["assets"] = json!([item]);
         assert_eq!(parse(&metadata).unwrap().size, 37);
+        let mut full = item.clone();
+        full["name"] = json!(ota::NAME);
+        metadata["assets"] = json!([item, full]);
+        assert!(parse(&metadata).unwrap().full);
+        metadata["assets"][1]["digest"] = json!(null);
+        assert!(parse(&metadata).is_err());
         metadata["prerelease"] = json!(true);
         assert!(parse(&metadata).is_err());
         metadata["prerelease"] = json!(false);
@@ -383,6 +469,8 @@ mod tests {
             tag: VERSION.to_owned(),
             sha: hash(&data),
             size: data.len(),
+            full: false,
+            id: None,
         };
         assert!(unpack(&data[..data.len() - 1], VERSION).is_err());
         assert!(unpack(&data, "v1.2.3").is_err());

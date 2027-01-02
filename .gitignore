@@ -42,6 +42,7 @@
 !/kernel/clover-voice.dtsi
 !/kernel/usb-check.rs
 !/kernel/stability.rs
+!/kernel/sleep-inhibitor.conf
 !/kernel/usb/
 !/kernel/usb/*.dtsi
 !/kernel/usb/*.c

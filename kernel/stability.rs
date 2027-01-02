@@ -270,10 +270,65 @@ fn status(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// sleep-inhibitor invokes this once per check. No shell, pgrep, lslocks or grep.
+fn locked(locks: &str, dev: u64, inode: u64) -> bool {
+    let major = ((dev >> 8) & 0xfff) | ((dev >> 32) & 0xfffff000);
+    let minor = (dev & 255) | ((dev >> 12) & 0xffffff00);
+    locks.split_ascii_whitespace().any(|word| {
+        let mut fields = word.split(':');
+        fields.next().and_then(|v| u64::from_str_radix(v, 16).ok()) == Some(major)
+            && fields.next().and_then(|v| u64::from_str_radix(v, 16).ok()) == Some(minor)
+            && fields.next().and_then(|v| v.parse().ok()) == Some(inode)
+            && fields.next().is_none()
+    })
+}
+
+fn sleep_busy(root: &Path) -> io::Result<bool> {
+    let proc = root.join("proc");
+    let lock = fs::metadata(root.join("lib/apk/db/lock"))?;
+    if locked(&read(proc.join("locks"))?, lock.dev(), lock.ino()) {
+        return Ok(true);
+    }
+    for entry in fs::read_dir(proc)? {
+        let entry = entry?;
+        if !entry
+            .file_name()
+            .as_encoded_bytes()
+            .iter()
+            .all(u8::is_ascii_digit)
+        {
+            continue;
+        }
+        let path = entry.path();
+        let comm = match fs::read(path.join("comm")) {
+            Ok(v) => v,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        if !comm.starts_with(b"sshd") {
+            continue;
+        }
+        match fs::read(path.join("cmdline")) {
+            Ok(cmd) if cmd.starts_with(b"sshd") && cmd.windows(4).any(|s| s == b"pts/") => {
+                return Ok(true)
+            }
+            Ok(_) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(false)
+}
+
 fn main() -> io::Result<()> {
     let root = Path::new("/");
     match std::env::args().nth(1).as_deref() {
         Some("--verify") => Ok(()),
+        Some("sleep-check") => std::process::exit(if sleep_busy(root).unwrap_or(true) {
+            254
+        } else {
+            0
+        }),
         Some("status") => status(root),
         Some("apply") => {
             let last = archive(root);
@@ -281,7 +336,9 @@ fn main() -> io::Result<()> {
             recover(root, last?)?;
             status(root)
         }
-        _ => Err(io::Error::other("usage: clover-stability apply|status")),
+        _ => Err(io::Error::other(
+            "usage: clover-stability apply|status|sleep-check",
+        )),
     }
 }
 
@@ -366,6 +423,25 @@ mod tests {
             read(state(p, 0).parent().unwrap().join("state1/disable")).unwrap(),
             "0"
         );
+    }
+    #[test]
+    fn detect_sleep_blockers() {
+        assert!(locked(
+            "1: POSIX ADVISORY WRITE 1 b3:40:345 0 EOF",
+            0xb340,
+            345
+        ));
+        assert!(!locked("b3:40:345", 0xb340, 346));
+        assert!(!locked("b3:40:345", 0xb341, 345));
+        let t = fixture();
+        let p = &t.0;
+        write(p, "lib/apk/db/lock", "");
+        write(p, "proc/locks", "");
+        write(p, "proc/123/comm", "sshd-session");
+        write(p, "proc/123/cmdline", "sshd-session: user@notty");
+        assert!(!sleep_busy(p).unwrap());
+        write(p, "proc/123/cmdline", "sshd-session: user@pts/3");
+        assert!(sleep_busy(p).unwrap());
     }
     #[test]
     fn reject_mismatch_before_writing() {

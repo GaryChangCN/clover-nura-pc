@@ -195,6 +195,12 @@ fn confirmation(stack: &gtk::Stack, choice: Choice) -> gtk::Box {
 }
 
 async fn execute(target: Target) -> Result<(), &'static str> {
+    // reboot-mode can bypass logind. Share the updater lock until the request returns.
+    let generation = std::fs::File::open("/usr/local/lib/clover").ok();
+    if let Some(dir) = &generation {
+        dir.try_lock_shared()
+            .map_err(|_| "系统更新或启动检查进行中，请稍后再试")?;
+    }
     match target {
         Target::Session(method) => {
             let bus = gio::bus_get_future(gio::BusType::System)

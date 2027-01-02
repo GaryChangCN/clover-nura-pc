@@ -29,7 +29,7 @@
 2. **构建镜像。** [公开版本](https://github.com/GaryChangCN/clover-nura-pc/releases)提供源码、Clover 组件更新包、构建清单和校验文件。完整镜像包含第三方固件，需按[构建指南](docs/release.md#一个版本的构建顺序)自行生成。
 3. **先试启动。** 核对同一批次的引导镜像、根文件系统和校验值。建议先用 [microSD 临时引导](docs/release.md#可选的干净-microsd-验收)，确认显示、触控和网络可用后再考虑内置安装。
 
-安装后，可在「设置 → 关于与更新」检查 [Clover 组件更新](docs/usage.md#关于与更新)。组件包保留现有内核和启动服务。要恢复上次的 4G 开关状态，请确认已安装 [OpenRC 启动入口](docs/release.md#移动数据启动恢复)。
+安装后，可在「设置 → 关于与更新」检查 [Clover 组件更新](docs/usage.md#关于与更新)。v0.8.3 的组件包保留现有内核和启动服务。开发中的 [v0.9.0 系统 OTA](docs/release.md#clover-系统-ota) 将配套内核、驱动和启动服务纳入同一次更新。要恢复上次的 4G 开关状态，请确认已安装 [OpenRC 启动入口](docs/release.md#移动数据启动恢复)。
 
 [USB OTG 和 Hub](kernel/usb/README.md) 在 v0.8.1 配套 IPA2 镜像上自动识别插拔。使用 v0.8.0 原版 IPA2 镜像时，请另装 [USB 补丁](docs/usb-upgrade.md)，无需重刷。已实测带电扩展坞接鼠标，实体键盘和边用边充的电池净充入仍待验证。
 

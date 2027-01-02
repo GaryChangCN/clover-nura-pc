@@ -15,6 +15,11 @@ docker run --rm -v "$PWD/kernel/stability.rs:/src/stability.rs:ro" \
     rustc --edition 2021 -C opt-level=s -C strip=symbols /src/stability.rs -o clover-stability
   '
 sudo install -Dm755 "$RUNNER_TEMP/stability/clover-stability" "$root/usr/local/sbin/clover-stability"
+# Keep customized inhibitor plugins intact on other base images.
+if sudo test -f "$root/etc/sleep-inhibitor.conf" &&
+   [[ "$(sudo sha256sum "$root/etc/sleep-inhibitor.conf" | cut -d' ' -f1)" == 41836f219f6f48b9e8c63e001f9ea5e793d278c4c9ca7365d61074b95c848443 ]]; then
+  sudo install -m644 kernel/sleep-inhibitor.conf "$root/etc/sleep-inhibitor.conf"
+fi
 sudo install -Dm755 kernel/stability-start.sh "$root/etc/local.d/clover-stability.start"
 sudo chroot "$root" sh -n /etc/local.d/clover-stability.start
 sudo chroot "$root" /usr/local/sbin/clover-stability --verify
@@ -73,6 +78,17 @@ if [[ -n "${USB_PORT_RUN:-}" ]]; then
   sudo chroot "$root" modprobe -S "$rel" -b -n -v clover-pd source=1 | grep -F 'clover-pd.ko source=1'
   sudo install -Dm755 kernel/usb/otg-start.sh "$root/etc/local.d/clover-usb.start"
   sudo chroot "$root" sh -n /etc/local.d/clover-usb.start
+  # Public component archive excludes the ramdisk, firmware and device data.
+  ota="$root/tmp/ipa/ota"
+  sudo install -d -m700 "$ota"
+  sudo cp "$root/tmp/ipa/"{release,Image.gz,clover.dtb} "$RUNNER_TEMP/ui/cloverlte-system-v1.bin" \
+    "$RUNNER_TEMP/session/clover-session" "$RUNNER_TEMP/stability/clover-stability" \
+    desktop/autostart scripts/ui.sh kernel/{stage.py,bt.py,ipa-boot.sh,usb/otg-start.sh,mobile-start.sh,bt-start.sh,stability-start.sh,sleep-inhibitor.conf} "$ota/"
+  sudo cp -a "$root/usr/lib/modules/$rel" "$ota/modules"
+  sudo chroot "$root" /usr/local/sbin/clover-update pack-ota /tmp/ipa/ota
+  sudo install -m644 "$ota/cloverlte-ota-v2.bin" dist/
+  sudo chown "$USER" dist/cloverlte-ota-v2.bin
+  sudo install -m644 "$ota/release" "$root/usr/local/lib/clover/slot-a/ota-abi"
   sudo chroot "$root" test -x /etc/runlevels/default/local
 fi
 sudo cp "$root/tmp/ipa/boot.img" dist/boot-ipa2.img
