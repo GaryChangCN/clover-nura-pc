@@ -6,7 +6,7 @@
 
 ![小米平板 4 LTE 实机上的开始菜单、任务栏和左侧操控中心](docs/images/menu-080.png)
 
-[v0.8.3 正式版](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.8.3) · v0.8.0 横屏实机截图 · [系统设置](docs/images/settings-080.png) · [快捷设置](docs/images/quick-080.png)
+[v0.9.0 正式版](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.9.0) · v0.8.0 横屏实机截图 · [系统设置](docs/images/settings-080.png) · [快捷设置](docs/images/quick-080.png)
 
 ## 桌面体验
 
@@ -26,14 +26,14 @@
 **首次登录与管理员账号**　桌面自动登录 `user`。原始镜像锁定了 `user` 和 `root` 的密码，**没有通用默认密码**。全新安装请先[设置自己的密码](docs/release.md#首次登录与管理员权限)，之后用 `sudo` 并输入 `user` 的密码。保留数据升级沿用原账号密码。
 
 1. **准备备份。** 先阅读[启动安全](docs/release.md#启动安全)，备份个人数据、原机引导和恢复分区，确认能够回退。
-2. **构建镜像。** [公开版本](https://github.com/GaryChangCN/clover-nura-pc/releases)提供源码、Clover 组件更新包、构建清单和校验文件。完整镜像包含第三方固件，需按[构建指南](docs/release.md#一个版本的构建顺序)自行生成。
+2. **构建镜像。** [公开版本](https://github.com/GaryChangCN/clover-nura-pc/releases)提供源码、Clover 系统与组件更新包、配套内核源码、构建清单和校验文件。完整镜像包含第三方固件，需按[构建指南](docs/release.md#一个版本的构建顺序)自行生成。
 3. **先试启动。** 核对同一批次的引导镜像、根文件系统和校验值。建议先用 [microSD 临时引导](docs/release.md#可选的干净-microsd-验收)，确认显示、触控和网络可用后再考虑内置安装。
 
-安装后，可在「设置 → 关于与更新」检查 [Clover 组件更新](docs/usage.md#关于与更新)。v0.8.3 的组件包保留现有内核和启动服务。开发中的 [v0.9.0 系统 OTA](docs/release.md#clover-系统-ota) 将配套内核、驱动和启动服务纳入同一次更新。要恢复上次的 4G 开关状态，请确认已安装 [OpenRC 启动入口](docs/release.md#移动数据启动恢复)。
+安装后，在「设置 → 关于与更新」检查 [Clover 系统 OTA](docs/release.md#clover-系统-ota)。从 v0.8.3 升级时，先安装桌面组件，重启后再次检查并确认更新配套服务和驱动。升级保留用户目录、浏览器设置和长期密钥。请提前备份，保持供电。
 
 [USB OTG 和 Hub](kernel/usb/README.md) 在 v0.8.1 配套 IPA2 镜像上自动识别插拔。使用 v0.8.0 原版 IPA2 镜像时，请另装 [USB 补丁](docs/usb-upgrade.md)，无需重刷。已实测带电扩展坞接鼠标，实体键盘和边用边充的电池净充入仍待验证。
 
-当前内核支持浅睡眠。样机可短按电源键唤醒，登录和唤醒后会尝试重连允许自动连接的 Wi-Fi。v0.8.3 配套 IPA2 镜像支持[大小核动态调频与温控](docs/bring-up.md#sdm660-cpu-frequency-scaling)，保留[待机稳定性保护](docs/stability.md)。这些功能需要配套内核和启动文件。
+当前内核支持浅睡眠。样机可短按电源键唤醒，登录和唤醒后会尝试重连允许自动连接的 Wi-Fi。配套 IPA2 镜像支持[大小核动态调频与温控](docs/bring-up.md#sdm660-cpu-frequency-scaling)，保留[待机稳定性保护](docs/stability.md)。这些功能需要配套内核和启动文件。
 
 ## 参与开发
 

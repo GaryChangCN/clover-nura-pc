@@ -100,7 +100,7 @@ UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码
 | 文件 | 用途 |
 | --- | --- |
 | `cloverlte-system-v1.bin` | Clover 系统组件更新包，仅用于已经安装更新工具的版本 |
-| `cloverlte-ota-v2.bin` | 开发中的 Clover 系统 OTA，配套 IPA2 和 USB 驱动构建才会生成 |
+| `cloverlte-ota-v2.bin` | Clover 系统 OTA，配套 IPA2 和 USB 驱动构建才会生成 |
 | `rootfs.ext4.zst` | 解压后是单个 ext4 分区镜像，不能当作带分区表的整卡镜像 |
 | `boot.img` | 发行版内核，用于基础桌面和对照测试 |
 | `boot-ipa2.img` | 可选 LTE 测试内核。模块已经装进同一份根文件系统 |
@@ -121,7 +121,7 @@ UI 工作流按 [SHA-256](../ui/alacritty.sha256) 校验 Alacritty 0.17.0 源码
 
 ### Clover 系统 OTA
 
-v0.9.0 开发版针对已在 eMMC 的 userdata 上运行 IPA2、配有完整启动服务的 8 英寸 LTE 版。**只管理 Clover 自身的系统组件**。不替换根文件系统，不改变分区表，不装基础发行版软件包、固件、浏览器和第三方 CLI。跨发行版升级或缺少运行依赖时仍须使用保留数据安装。不要删除独立救援卡和设备原始备份。
+v0.9.0 针对已在 eMMC 的 userdata 上运行 IPA2、配有完整启动服务的 8 英寸 LTE 版。**只管理 Clover 自身的系统组件**。不替换根文件系统，不改变分区表，不装基础发行版软件包、固件、浏览器和第三方 CLI。跨发行版升级或缺少运行依赖时仍须使用保留数据安装。不要删除独立救援卡和设备原始备份。
 
 1. 构建时提供匹配的 UI、IPA2 和 USB 驱动工作流编号。[镜像脚本](../scripts/ipa-image.sh) 从同一批次打包 v1、内核、设备树、配套模块、会话程序、引导工具和固定服务文件。模块路径只允许规定的内核目录和索引输入。构建后核对清单、许可和候选版本，公开包不得含 ramdisk、整份 boot、设备地址或用户数据。
 2. 更新器优先读取 v2，拒绝降级与损坏的 v2。只有 v1 的老更新器先换桌面，下一次检查可完成同标签 v2。更新器再次核对正式版元数据，以附件 ID 和固定仓库发布地址下载，校验完整长度与摘要。两类更新分别确认。下载缓存及每个槽位的备份保存在仅 root 可访问的 `/usr/local/lib/clover/.ota/`。
@@ -129,7 +129,20 @@ v0.9.0 开发版针对已在 eMMC 的 userdata 上运行 IPA2、配有完整启�
 4. 安装期间使用 elogind 阻止正常关机与睡眠，记录切换阶段，读回核对引导后切换桌面。重启后由 OpenRC 的 `00-clover-ota.start` 启动独立检查器，核对运行内核、boot 摘要及程序，最多等待约 90 秒确认 labwc 和新任务栏。通过后清除待确认状态，不常驻检查。
 5. 写入中报错时尝试立即恢复。设备能进入 OpenRC 时，检查器处理未完成的切换和启动检查失败，恢复备份后需再重启才能运行旧内核。电量过低、备份损坏、分区身份无法确认或引导已被其他工具更改时停止。手动回退使用上一节的命令，按整套组件回退，不能只切换 `current`。
 
-**恢复边界**　双目录只覆盖用户空间。设备只有一个 boot 分区。引导写入时断电、内核卡在进入 OpenRC 之前或根文件系统不可用时，设备无法自行运行检查器。可通过救援介质检查 `ota-pending` 所指目录中的 `before.img` 和 `before.img.sha`，按[启动安全](#启动安全)核对本机备份与分区。不要用其他设备的 boot。实际分区写入与首次重启仍需正式候选版验收。[隔离测试记录](bring-up.md#clover-ota-rehearsal)
+**恢复边界**　双目录只覆盖用户空间。设备只有一个 boot 分区。引导写入时断电、内核卡在进入 OpenRC 之前或根文件系统不可用时，设备无法自行运行检查器。可通过救援介质检查 `ota-pending` 所指目录中的 `before.img` 和 `before.img.sha`，按[启动安全](#启动安全)核对本机备份与分区。不要用其他设备的 boot。同一内核下的 OTA 验收不覆盖写入不同内核时的掉电恢复。[隔离测试记录](bring-up.md#clover-ota-rehearsal)
+
+### v0.9.0 构建与安装
+
+[正式版](https://github.com/GaryChangCN/clover-nura-pc/releases/tag/v0.9.0) 复用 v0.8.3 的内核配置、内核和 USB 模块。v1 和 v2 两个附件需要同时保留。旧更新器完成组件升级并重启后，请再次检查更新以安装 v2。两次更新均需管理员确认。系统 OTA 不替换 FFmpeg，新的完整镜像匹配 9.1-r2。
+
+| 输入 | 工作流 |
+| --- | --- |
+| ARM64 程序 | [53336801547-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53336801547) |
+| IPA2 内核 | [53009279942-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53009279942) |
+| USB 模块 | [53012342768-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53012342768) |
+| 桌面、镜像和 OTA | [53337794529-1](https://github.com/GaryChangCN/clover-nura-pc/actions/runs/53337794529) |
+
+[设备验收](bring-up.md#v090-emmc-ota)使用同版本内核。维护者可以在正式发布前，用核对过 Actions 摘要的候选程序和 v2 包验收。专用入口 `test-candidate` 只接受 root 私有目录 `/usr/local/lib/clover/.ota/candidate/` 中的配套程序和包，并要求指定包的 SHA-256、版本更新且内核 ABI 相同。它不出现在普通更新界面中。
 
 ### 终端工具的版本与验证
 
