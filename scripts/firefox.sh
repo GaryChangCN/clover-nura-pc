@@ -11,7 +11,7 @@ esac
 codec=/usr/local/lib/clover/firefox
 if [ "${CLOVER_VENUS:-1}" = 1 ] && [ -r "$codec/libavcodec.so.63" ] &&
    grep -qsx qcom-venus-decoder /sys/class/video4linux/video*/name &&
-   /sbin/apk info -e ffmpeg-libavcodec=9.1-r1 ffmpeg-libavutil=9.1-r1 ffmpeg-libswresample=9.1-r1 >/dev/null 2>&1; then
+   /sbin/apk info -e ffmpeg-libavcodec=9.1-r2 ffmpeg-libavutil=9.1-r2 ffmpeg-libswresample=9.1-r2 >/dev/null 2>&1; then
     export LD_LIBRARY_PATH="$codec${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 exec /usr/lib/firefox/firefox "$@"
