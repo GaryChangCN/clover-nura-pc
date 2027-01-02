@@ -169,7 +169,16 @@ fn state(root: &Path, cpu: u8) -> PathBuf {
     root.join(CPU).join(format!("cpu{cpu}/cpuidle/state2"))
 }
 
-fn qualify(root: &Path) -> io::Result<()> {
+fn guarded(root: &Path) -> io::Result<Vec<u8>> {
+    let mut cpus = CLUSTER.to_vec();
+    let policy = root.join(CPU).join("cpufreq/policy1/related_cpus");
+    if policy.try_exists()? {
+        check(read(policy)? == "1 2 3 4", "unknown performance policy")?;
+        cpus.extend(1..=4);
+    }
+    Ok(cpus)
+}
+fn qualify(root: &Path) -> io::Result<Vec<u8>> {
     check(
         read(root.join("proc/device-tree/model"))? == "Xiaomi Mi Pad 4 LTE"
             && read(root.join(SYSCTL).join("osrelease"))?.contains("-clover-ipa2-")
@@ -178,19 +187,25 @@ fn qualify(root: &Path) -> io::Result<()> {
                 == "arch_mem_timer",
         "unknown platform or idle driver",
     )?;
-    for cpu in CLUSTER {
+    let cpus = guarded(root)?;
+    for &cpu in &cpus {
         let p = state(root, cpu);
+        let (name, desc, cluster) = if CLUSTER.contains(&cpu) {
+            ("cpu-sleep-0-1", "pwr-power-collapse", "0,5-7")
+        } else {
+            ("cpu-sleep-1-1", "perf-power-collapse", "1-4")
+        };
         check(
-            read(p.join("name"))? == "cpu-sleep-0-1"
-                && read(p.join("desc"))? == "pwr-power-collapse"
+            read(p.join("name"))? == name
+                && read(p.join("desc"))? == desc
                 && read(
                     root.join(CPU)
                         .join(format!("cpu{cpu}/topology/cluster_cpus_list")),
-                )? == "0,5-7",
+                )? == cluster,
             "unexpected CPU topology or idle states",
         )?;
     }
-    Ok(())
+    Ok(cpus)
 }
 
 fn apply_changes(changes: Vec<(PathBuf, &str, &str)>) -> io::Result<()> {
@@ -210,9 +225,8 @@ fn apply_changes(changes: Vec<(PathBuf, &str, &str)>) -> io::Result<()> {
 }
 
 fn mitigate(root: &Path) -> io::Result<()> {
-    qualify(root)?;
     let mut changes = vec![];
-    for c in CLUSTER {
+    for c in qualify(root)? {
         let p = state(root, c).join("disable");
         match read(&p)?.as_str() {
             "0" => changes.push((p, "0", "1")),
@@ -258,7 +272,7 @@ fn recover(root: &Path, previous_panic: bool) -> io::Result<()> {
 }
 
 fn status(root: &Path) -> io::Result<()> {
-    for c in CLUSTER {
+    for c in guarded(root)? {
         println!(
             "cpu{c} state2 disabled={}",
             read(state(root, c).join("disable"))?
@@ -401,6 +415,36 @@ mod tests {
             );
         }
         Temp(p)
+    }
+    #[test]
+    fn both_clusters_with_osm() {
+        let t = fixture();
+        let p = &t.0;
+        write(p, &format!("{CPU}/cpufreq/policy1/related_cpus"), "1 2 3 4");
+        for c in 1..=4 {
+            let s = state(p, c);
+            write(&s, "name", "cpu-sleep-1-1");
+            write(&s, "desc", "perf-power-collapse");
+            write(&s, "disable", "0");
+            write(&s.parent().unwrap().join("state1"), "disable", "0");
+            write(
+                p,
+                &format!("{CPU}/cpu{c}/topology/cluster_cpus_list"),
+                "1-4",
+            );
+        }
+        write(&state(p, 4), "desc", "other");
+        assert!(mitigate(p).is_err());
+        assert_eq!(read(state(p, 0).join("disable")).unwrap(), "0");
+        write(&state(p, 4), "desc", "perf-power-collapse");
+        mitigate(p).unwrap();
+        for c in 0..8 {
+            assert_eq!(read(state(p, c).join("disable")).unwrap(), "1");
+        }
+        assert_eq!(
+            read(state(p, 2).parent().unwrap().join("state1/disable")).unwrap(),
+            "0"
+        );
     }
     #[test]
     fn only_expected_states() {
